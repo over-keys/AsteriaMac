@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#import <Cocoa/Cocoa.h>
+#import <Carbon/Carbon.h>
+#import <InputMethodKit/InputMethodKit.h>
+#import "Panel.hpp"
+#include "Engine.hpp"
+#include <atomic>
+#include <cmath>
+#include <memory>
+
+using namespace ast;
+namespace {
+NSString *ns(const Text& v) { return [NSString stringWithUTF8String:utf8(v).c_str()] ?: @""; }
+Text asText(NSString *s) {
+    if (!s.length) return {};
+    const char* str=s.UTF8String;
+    return str ? unicode(str) : Text{};
+}
+NSUserDefaults *prefs() { return NSUserDefaults.standardUserDefaults; }
+bool enabled(NSString *name) { return [prefs() boolForKey:name]; }
+NSString *resources() {return NSBundle.mainBundle.resourcePath;}
+NSString *profile() {
+    static NSString *root;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        NSString *base=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
+        root=[base stringByAppendingPathComponent:@"AsteriaMac"];
+        [NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES
+            attributes:@{NSFilePosixPermissions:@0700} error:nil];
+    });
+    return root;
+}
+NSString *lexicon() { return [profile() stringByAppendingPathComponent:@"UserDictionary.tsv"]; }
+const Tables& inputTables() {
+    static Tables tables(resources().fileSystemRepresentation);
+    return tables;
+}
+Engine& backend() {
+    // Share the weights across all IMK clients for this login session.
+    static Engine service([resources() stringByAppendingPathComponent:@"Data"].fileSystemRepresentation,
+        [profile() stringByAppendingPathComponent:@"history.dat"].fileSystemRepresentation);
+    return service;
+}
+dispatch_queue_t engineQueue() {
+    static dispatch_queue_t q=dispatch_queue_create("org.asteriamac.choose",DISPATCH_QUEUE_SERIAL);
+    return q;
+}
+string keyName(NSEvent *e) {
+    static const std::map<unsigned,string> names={
+        {kVK_Return,"Enter"},{kVK_ANSI_KeypadEnter,"Enter"},{kVK_Escape,"ESC"},
+        {kVK_Delete,"Backspace"},{kVK_ForwardDelete,"Delete"},{kVK_Space,"Space"},
+        {kVK_LeftArrow,"Left"},{kVK_RightArrow,"Right"},{kVK_UpArrow,"Up"},{kVK_DownArrow,"Down"},
+        {kVK_Tab,"Tab"},{kVK_Home,"Home"},{kVK_End,"End"},{kVK_PageUp,"PageUp"},{kVK_PageDown,"PageDown"},
+        {kVK_F1,"F1"},{kVK_F2,"F2"},{kVK_F3,"F3"},{kVK_F4,"F4"},{kVK_F5,"F5"},
+        {kVK_F6,"F6"},{kVK_F7,"F7"},{kVK_F8,"F8"},{kVK_F9,"F9"},{kVK_F10,"F10"}
+    };
+    string key;
+    auto found=names.find(e.keyCode);
+    if(found!=names.end()) key=found->second;
+    else {
+        NSString *chars=e.charactersIgnoringModifiers;
+        if(chars.length!=1 || [chars characterAtIndex:0]>126) return "";
+        key=string(1,lower((char)[chars characterAtIndex:0]));
+    }
+    auto flags=e.modifierFlags;
+    string prefix;
+    if(flags & NSEventModifierFlagControl) prefix+="Ctrl ";
+    if(flags & NSEventModifierFlagOption) prefix+="Option ";
+    if((flags & NSEventModifierFlagShift) && (found!=names.end() || key=="r")) prefix+="Shift ";
+    return prefix+key;
+}
+NSRange replacement() {return NSMakeRange(NSNotFound,0);}
+void readContext(Session& s,id<IMKTextInput> client) {
+    s.left.clear();s.following.clear();
+    if(enabled(@"Private") || !enabled(@"Context")) return;
+    @try {
+        const NSRange sel=[client selectedRange];
+        if(sel.location==NSNotFound || sel.length==NSNotFound || sel.location>10000000) return;
+        const NSUInteger n=MIN(sel.location,96);
+        if(n){
+            NSString *text=[[client attributedSubstringFromRange:NSMakeRange(sel.location-n,n)] string];
+            if(text.length && CFStringIsSurrogateLowCharacter([text characterAtIndex:0])) text=[text substringFromIndex:1];
+            if(text.length<=96) s.left=asText(text);
+        }
+        const NSUInteger len=[client length];
+        if(len!=NSNotFound && NSMaxRange(sel)<len && len<10000000) {
+            NSUInteger k=MIN(32,len-NSMaxRange(sel));
+            NSString *text=[[client attributedSubstringFromRange:NSMakeRange(NSMaxRange(sel),k)] string];
+            if(text.length && CFStringIsSurrogateHighCharacter([text characterAtIndex:text.length-1]))
+                text=[text substringToIndex:text.length-1];
+            if(text.length<=32) s.following=asText(text);
+        }
+    } @catch(NSException *ex) { /* Some clients do not implement surrounding text. */ }
+}
+void addUserEntries(Results& results,const Text& reading) {
+    NSString *file=[NSString stringWithContentsOfFile:lexicon() encoding:NSUTF8StringEncoding error:nil];
+    NSString *key=ns(reading);
+    for(NSString *line in [file componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if([line hasPrefix:@"#"]) continue;
+        NSArray<NSString*> *fields=[line componentsSeparatedByString:@"\t"];
+        if(fields.count>=2 && [fields[0] isEqualToString:key] && fields[1].length)
+            results.insert(results.begin(),Sentence{{reading.size(),asText(fields[1])}});
+    }
+}
+}
+
+@interface AsteriaController : IMKInputController
+@end
+@implementation AsteriaController {
+    std::unique_ptr<Session> _state;
+    AsteriaPanel *_panel;
+    std::shared_ptr<std::atomic_bool> _token;
+    std::shared_ptr<Output> _preview;
+    NSMutableArray<NSEvent*> *_waiting;
+    BOOL _requested, _direct, _privateOnce, _marked, _literal, _debouncing, _flushing;
+    NSString *_status;
+}
+- (id)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient {
+    self=[super initWithServer:server delegate:delegate client:inputClient];
+    if(self) {
+        _state=std::make_unique<Session>(inputTables());
+        _waiting=[NSMutableArray array];
+        _panel=[AsteriaPanel new];
+        __weak AsteriaController *weakSelf=self;
+        _panel.onChoose=^(NSUInteger index) {
+            AsteriaController *controller=weakSelf;
+            if(!controller || !controller->_state->converting()) return;
+            controller->_state->choose(index);
+            [controller commitComposition:controller.client];
+        };
+        _status=@"Asteria";
+        if(enabled(@"AI") && !enabled(@"Private")) (void)backend();
+    }
+    return self;
+}
+- (NSUInteger)recognizedEvents:(id)sender {return NSEventMaskKeyDown;}
+- (void)invalidateRequest {
+    if(_token) { _token->store(true); _token.reset(); }
+    _preview.reset();
+    _debouncing=NO;
+    _requested=NO;
+}
+- (void)resetSession {
+    [self invalidateRequest];
+    [_waiting removeAllObjects];
+    [_panel orderOut:nil];
+    _state->reset();
+    _privateOnce=NO; _marked=NO; _literal=NO;
+}
+- (void)activateServer:(id)sender {
+    [super activateServer:sender];
+}
+- (void)deactivateServer:(id)sender {
+    if(_state) [self commitComposition:sender];
+    [_panel orderOut:nil];
+    [super deactivateServer:sender];
+}
+- (void)inputControllerWillClose {
+    if(_state) [self resetSession];
+    [super inputControllerWillClose];
+}
+- (void)hidePalettes {[_panel orderOut:nil];}
+- (void)setValue:(id)value forTag:(long)tag client:(id)sender {
+    if([value isKindOfClass:NSString.class] && [value hasPrefix:@"com.apple.inputmethod."]) {
+        if(_state && !_state->empty()) [self commitComposition:sender];
+        _direct=[value isEqualToString:@"com.apple.inputmethod.Roman"];
+    }
+    [super setValue:value forTag:tag client:sender];
+}
+- (BOOL)hasLive {
+    return enabled(@"Live") && !_requested && !_state->converting() && _preview && !_preview->rows.empty();
+}
+- (NSString *)visibleString {
+    if([self hasLive]) return ns(joined(_preview->rows[0]));
+    return ns(_state->display());
+}
+- (id)composedString:(id)sender {
+    return [[NSAttributedString alloc] initWithString:[self visibleString]];
+}
+- (NSAttributedString *)originalString:(id)sender {
+    return [[NSAttributedString alloc] initWithString:ns(_state->reading())];
+}
+- (void)commitComposition:(id)sender {
+    if(!_state || _state->empty()) { [_panel orderOut:nil]; return; }
+    if (_requested && _waiting.count && !_flushing) {
+        // A mode or application change can arrive before the AI result.
+        // Preserve the buffered input in the originating client, never the next one.
+        _flushing=YES;
+        NSArray<NSEvent*> *events=[_waiting copy];
+        [_waiting removeAllObjects];
+        [self invalidateRequest];
+        _state->convert({},false);
+        for(NSEvent *event in events) {
+            if(![self handleEvent:event client:sender] && event.keyCode==kVK_Return)
+                [sender insertText:@"\\n" replacementRange:replacement()];
+        }
+        _flushing=NO;
+        if(_state->empty()) return;
+    }
+    auto& s=*_state;
+    NSString *value=(s.converting() || [self hasLive])?[self visibleString]:ns(s.reading());
+    if(s.converting() && enabled(@"Learn") && enabled(@"AI") && !enabled(@"Private") && !_privateOnce && !_literal)
+        backend().learn(s);
+    [self resetSession];
+    [sender insertText:value replacementRange:replacement()];
+}
+- (void)drawState {
+    if(_flushing) return;
+    auto& s=*_state;
+    id<IMKTextInput> client=self.client;
+    NSString *v=[self visibleString];
+    if(!v.length && !_marked) { [_panel orderOut:nil]; return; }
+    NSMutableAttributedString *text=[[NSMutableAttributedString alloc] initWithString:v];
+    NSRange all=NSMakeRange(0,v.length);
+    [text addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:all];
+    NSUInteger pos=[self hasLive]?v.length:ns(s.display().substr(0,s.caret())).length;
+    if(s.converting()) {
+        NSRange r=NSMakeRange(pos,ns(s.segments[s.focus].value()).length);
+        [text addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleThick) range:r];
+    }
+    _marked=v.length>0;
+    [client setMarkedText:text selectionRange:NSMakeRange(pos,0) replacementRange:replacement()];
+    if(!s.converting() || _literal) { [_panel orderOut:nil]; return; }
+    NSRect line=NSZeroRect;
+    @try { [client attributesForCharacterIndex:pos lineHeightRectangle:&line]; }
+    @catch(NSException *ex) { line=NSZeroRect; }
+    if(NSEqualRects(line,NSZeroRect) || !std::isfinite(line.origin.x) || !std::isfinite(line.origin.y))
+        line=NSMakeRect(NSEvent.mouseLocation.x,NSEvent.mouseLocation.y,1,20);
+    NSMutableArray *list=[NSMutableArray array];
+    for(auto& c:s.segments[s.focus].choices) [list addObject:ns(c)];
+    [_panel present:list index:s.segments[s.focus].index label:_status rect:line];
+}
+- (void)applyPreview {
+    if(!_requested || !_preview || _state->empty()) return;
+    auto results=_preview;
+    [self invalidateRequest];
+    auto& s=*_state;
+    s.convert(results->rows,enabled(@"Smart"));
+    _literal=NO;
+    _status=results->ranked ? (backend().gpu()?@"Asteria  ·  Metal":@"Asteria  ·  CPU"):
+            (results->rows.empty()?@"Asteria  ·  読みのみ":@"Asteria  ·  辞書");
+    NSArray<NSEvent*> *events=[_waiting copy];
+    [_waiting removeAllObjects];
+    [self drawState];
+    if(s.segments.size()>1) {
+        _token=std::make_shared<std::atomic_bool>(false);
+        [self refineSegment:s.focus replace:NO];
+    }
+    for(NSEvent *e in events) {
+        if(![self handleEvent:e client:self.client] && e.keyCode==kVK_Return)
+            [self.client insertText:@"\n" replacementRange:replacement()];
+    }
+}
+- (void)startConversion:(BOOL)explicitRequest {
+    if(_state->empty() || _state->converting()) return;
+    if(_flushing) { [self invalidateRequest]; _state->convert({},false); return; }
+    if(explicitRequest) {
+        if(_debouncing) [self invalidateRequest];
+        _requested=YES;
+        if(_preview) { [self applyPreview]; return; }
+        if(_token) return;
+    }
+    const bool privateMode=_privateOnce || enabled(@"Private");
+    Query query=_state->query(!privateMode && enabled(@"AI"),(int)[prefs() integerForKey:@"Effort"]);
+    if(privateMode) { query.left.clear(); query.following.clear(); }
+    auto token=std::make_shared<std::atomic_bool>(false);
+    _token=token;
+    __weak AsteriaController *weakSelf=self;
+    dispatch_async(engineQueue(),^{
+        if(token->load()) return;
+        auto output=std::make_shared<Output>(backend().run(query,*token));
+        if(!privateMode && !token->load()) addUserEntries(output->rows,query.reading);
+        dispatch_async(dispatch_get_main_queue(),^{
+            AsteriaController *ctl=weakSelf;
+            if(!ctl || token->load() || ctl->_token!=token) return;
+            ctl->_preview=output;
+            if(IsSecureEventInputEnabled()) { [ctl resetSession]; return; }
+            if(ctl->_requested) [ctl applyPreview];
+            else if([ctl hasLive]) [ctl drawState];
+        });
+    });
+}
+- (void)afterEdit {
+    [self invalidateRequest];
+    _literal=NO;
+    if(_state->empty()) {
+        _privateOnce=NO;
+        _state->left.clear();
+        _state->following.clear();
+    }
+    [self drawState];
+    if(_state->empty() || _state->cursor!=_state->raw.size() || _state->display()!=_state->reading()) return;
+    if(_flushing) return;
+    // Wait briefly before speculative scoring. Space starts immediately.
+    _debouncing=YES;
+    auto token=std::make_shared<std::atomic_bool>(false);
+    _token=token;
+    __weak AsteriaController *weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        AsteriaController *ctl=weakSelf;
+        if(!ctl || token->load() || ctl->_token!=token) return;
+        ctl->_debouncing=NO;
+        ctl->_token.reset();
+        [ctl startConversion:ctl->_requested];
+    });
+}
+- (void)refineSegment:(size_t)which replace:(BOOL)replace {
+    auto& s=*_state;
+    if(which>=s.segments.size()) return;
+    auto& seg=s.segments[which];
+    Query q{seg.reading,{},{},{},false,6};
+    auto token=_token;
+    __weak AsteriaController *weakSelf=self;
+    dispatch_async(engineQueue(),^{
+        if(!token || token->load()) return;
+        auto result=std::make_shared<Output>(backend().run(q,*token));
+        dispatch_async(dispatch_get_main_queue(),^{
+            AsteriaController *ctl=weakSelf;
+            if(!ctl || token->load() || ctl->_token!=token) return;
+            auto& session=*ctl->_state;
+            if(which>=session.segments.size() || session.segments[which].reading!=q.reading) return;
+            auto& part=session.segments[which];
+            if(replace && part.index==0 && !result->rows.empty()) {
+                Text top=joined(result->rows[0]);
+                if(!top.empty()) { part.first=top; part.choices={top}; }
+            }
+            session.enrich(result->rows,which); session.addForms(which);
+            [ctl drawState];
+        });
+    });
+}
+- (BOOL)handleEvent:(NSEvent *)e client:(id)sender {
+    if(e.type!=NSEventTypeKeyDown || !_state) return NO;
+    auto& s=*_state;
+    if(IsSecureEventInputEnabled()) {
+        if(!s.empty()) [self resetSession];
+        return NO;
+    }
+    if(e.keyCode==kVK_JIS_Eisu || e.keyCode==kVK_JIS_Kana) {
+        [self commitComposition:sender];
+        _direct=e.keyCode==kVK_JIS_Eisu;
+        [sender selectInputMode:_direct ? @"com.apple.inputmethod.Roman" : @"com.apple.inputmethod.Japanese"];
+        return YES;
+    }
+    if(_direct) return NO;
+    if(e.modifierFlags & NSEventModifierFlagCommand) { [self commitComposition:sender]; return NO; }
+    string key=keyName(e);
+    bool koto=enabled(@"Kotoeri");
+    string cmd=inputTables().command(key,s.converting() || _requested,koto);
+    NSString *chars=e.characters;
+    bool printable=!(e.modifierFlags & (NSEventModifierFlagOption|NSEventModifierFlagControl))
+        && chars.length==1 && [chars characterAtIndex:0]>=33 && [chars characterAtIndex:0]<=126;
+    if(_requested) {
+        if((key=="ESC" || key=="Ctrl g" || key=="Backspace") && !_waiting.count) {
+            [self invalidateRequest]; [self drawState]; return YES;
+        }
+        if(printable || !cmd.empty()) { [_waiting addObject:e]; return YES; }
+        [self commitComposition:sender];return NO;
+    }
+    if(s.empty()) {
+        if(key=="Space" || key=="Shift Space" || key=="Option Space") {
+            [sender insertText:key=="Shift Space"?@" ":@"　" replacementRange:replacement()]; return YES;
+        }
+        if(!printable) return NO;
+    } else {
+        if(cmd=="Commit") { [self commitComposition:sender]; return YES; }
+        if(cmd=="Cancel") {
+            [self invalidateRequest]; _literal=NO;
+            if(s.converting()) s.revert();
+            else {s.reset(); _privateOnce=NO;}
+            [self drawState]; return YES;
+        }
+        if(cmd=="InsertFullSpace" || key=="Shift Space") {
+            if(!s.converting()){
+                [self commitComposition:sender];
+                [sender insertText:cmd=="InsertFullSpace"?@"　":@" " replacementRange:replacement()];
+                return YES;
+            }
+        }
+        if(cmd.rfind("DisplayAs",0)==0) {
+            [self invalidateRequest];
+            _literal=!s.converting() || _literal;
+            s.format(cmd); [self drawState]; return YES;
+        }
+        if(s.converting()) {
+            if(_literal && (key=="Space" || key=="Tab")) {
+                _literal=NO; s.revert(); [self startConversion:YES];return YES;
+            }
+            if(printable && chars.length && [chars characterAtIndex:0]>='1' && [chars characterAtIndex:0]<='8' && !_literal) {
+                size_t i=(s.segments[s.focus].index/8)*8+([chars characterAtIndex:0]-'1');
+                if(i<s.segments[s.focus].choices.size()) {
+                    s.choose(i);
+                    if(s.segments.size()==1) [self commitComposition:sender];
+                    else {s.select("SegmentFocusRight"); [self drawState];}
+                } else NSBeep();
+                return YES;
+            }
+            if(cmd=="SegmentWidthShrink" || cmd=="SegmentWidthExpand") {
+                [self invalidateRequest];
+                _literal=NO;
+                const auto before=s.segments[s.focus].reading;
+                s.resize(cmd=="SegmentWidthShrink"?-1:1);
+                if(before!=s.segments[s.focus].reading) {
+                    _token=std::make_shared<std::atomic_bool>(false);
+                    [self refineSegment:s.focus replace:YES];
+                    [self refineSegment:s.focus+1 replace:YES];
+                }
+                [self drawState];return YES;
+            }
+            if(!cmd.empty()) {
+                _literal=NO;
+                s.select(cmd);
+                [self drawState];
+                if(cmd.rfind("SegmentFocus",0)==0) {
+                    if(!_token) _token=std::make_shared<std::atomic_bool>(false);
+                    [self refineSegment:s.focus replace:NO];
+                }
+                return YES;
+            }
+            [self commitComposition:sender];
+        } else if(cmd=="Convert" || cmd=="PredictAndConvert" || cmd=="ConvertWithoutHistory") {
+            if(cmd=="ConvertWithoutHistory") { [self invalidateRequest]; _privateOnce=YES; }
+            [self startConversion:YES]; return YES;
+        } else if(!cmd.empty()) {
+            s.edit(cmd); [self afterEdit]; return YES;
+        }
+    }
+    if(!printable) {
+        if(!s.empty()) [self commitComposition:sender];
+        return NO;
+    }
+    if(s.raw.size()>=512) [self commitComposition:sender];
+    if(s.empty()) readContext(s,sender);
+    s.insert((char)[chars characterAtIndex:0],(uint64_t)(e.timestamp*1000));
+    [self afterEdit];
+    return YES;
+}
+
+- (void)asteriaCommand:(id)sender {
+    NSMenuItem *item=[sender isKindOfClass:NSMenuItem.class]?sender:
+        [(NSDictionary*)sender objectForKey:(NSString*)kIMKCommandMenuItemName];
+    NSInteger tag=item.tag;
+    if(tag==50) {
+        if(![NSFileManager.defaultManager fileExistsAtPath:lexicon()])
+            [@"# 読み（ひらがな）と表記をタブで区切り、1行に1語。保存すると次の変換から有効です。\n# とうきょう\t東京\n"
+             writeToFile:lexicon() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [NSWorkspace.sharedWorkspace openFile:lexicon() withApplication:@"TextEdit"];
+        return;
+    }
+    if(tag==51) {
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[resources() stringByAppendingPathComponent:@"Help.txt"]]];
+        return;
+    }
+    if(tag==1 || tag==2) [prefs() setBool:tag==2 forKey:@"Kotoeri"];
+    else if(tag>=11 && tag<=18) [prefs() setInteger:tag-10 forKey:@"Effort"];
+    else {
+        NSString *name=(@{@20:@"AI",@21:@"Live",@22:@"Learn",@23:@"Context",@24:@"Smart",@25:@"Private"})[@(tag)];
+        if(!name) return;
+        [prefs() setBool:!enabled(name) forKey:name];
+    }
+    if(_state && !_state->empty()) {
+        if(_requested) {
+            [self commitComposition:self.client];
+            return;
+        }
+        if(enabled(@"Private") || !enabled(@"Context")) { _state->left.clear();_state->following.clear(); }
+        if(!_state->converting() && !_requested) [self afterEdit];
+    }
+}
+- (NSMenu *)menu {
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:@"Asteria"];
+    menu.autoenablesItems=NO;
+    auto add=[&](NSMenu *m,NSString *title,NSInteger tag,bool check=false) {
+        NSMenuItem *item=[m addItemWithTitle:title action:@selector(asteriaCommand:) keyEquivalent:@""];
+        item.tag=tag;item.state=check?NSControlStateValueOn:NSControlStateValueOff;
+        item.target=self;
+    };
+    auto sub=[&](NSString *title){
+        NSMenuItem *item=[menu addItemWithTitle:title action:NULL keyEquivalent:@""];
+        NSMenu *m=[[NSMenu alloc] initWithTitle:title]; m.autoenablesItems=NO;item.submenu=m;
+        return m;
+    };
+    NSString *label=@"辞書変換";
+    if(enabled(@"AI") && !enabled(@"Private")) {
+        int st=backend().status(true);
+        label=st==ASTERIA_ENGINE_STATUS_READY?(backend().gpu()?@"AI  ·  Metal":@"AI  ·  CPU"):
+            (st==ASTERIA_ENGINE_STATUS_LOADING?@"AI を準備中":@"AI 読み込み失敗  ·  辞書変換");
+    }
+    [menu addItemWithTitle:[@"Asteria   " stringByAppendingString:label] action:NULL keyEquivalent:@""].enabled=NO;
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenu *keys=sub(@"キー操作");
+    add(keys,@"Asteria 標準",1,!enabled(@"Kotoeri")); add(keys,@"ことえり風",2,enabled(@"Kotoeri"));
+    add(menu,@"AI 変換",20,enabled(@"AI"));
+    NSMenu *effort=sub(@"思考時間");
+    for(int i=1;i<=8;++i) {
+        NSString *hint=i==1?@"  速い":(i==6?@"  標準":(i==8?@"  じっくり":@""));
+        add(effort,[NSString stringWithFormat:@"%d%@",i,hint],10+i,[prefs() integerForKey:@"Effort"]==i);
+    }
+    add(menu,@"ライブ変換",21,enabled(@"Live"));
+    add(menu,@"候補が分かれる文節から選ぶ",24,enabled(@"Smart"));
+    [menu addItem:NSMenuItem.separatorItem];
+    add(menu,@"前後の文を参照",23,enabled(@"Context"));
+    add(menu,@"選んだ候補を学習",22,enabled(@"Learn"));
+    add(menu,@"プライベート入力（辞書のみ）",25,enabled(@"Private"));
+    add(menu,@"ユーザ辞書を編集…",50);
+    [menu addItem:NSMenuItem.separatorItem];
+    add(menu,@"Asteria Mac の使い方",51);
+    return menu;
+}
+@end
+
+int main(int argc,const char **argv) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [prefs() registerDefaults:@{@"AI":@YES,@"Effort":@6,@"Context":@YES,@"Learn":@YES,
+            @"Smart":@YES,@"Live":@NO,@"Kotoeri":@NO,@"Private":@NO}];
+        NSBundle *bundle=NSBundle.mainBundle;
+        NSString *connection=[bundle objectForInfoDictionaryKey:@"InputMethodConnectionName"];
+        if(!connection || !bundle.bundleIdentifier) return 1;
+        if(argc>1 && string(argv[1])=="--check") {
+            return inputTables().rules.size()>200 && NSClassFromString([bundle objectForInfoDictionaryKey:@"InputMethodServerControllerClass"])==AsteriaController.class ? 0:1;
+        }
+        static IMKServer *server;
+        server=[[IMKServer alloc] initWithName:connection bundleIdentifier:bundle.bundleIdentifier];
+        if(!server) return 2;
+        [NSApp run];
+    }
+    return 0;
+}
