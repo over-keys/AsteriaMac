@@ -17,7 +17,33 @@ concurrency:
   group: apple-silicon-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install MSI extractor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends msitools
+      - name: Verify MSI digests and extract dictionary and GGUFs
+        run: |
+          python3 Tools/assets.py AsteriaData
+          cp LICENSE docs/licenses.md AsteriaData/
+          (cd AsteriaData && find . -type f -print0 | sort -z | xargs -0 sha256sum) > data.sha256
+          mv data.sha256 AsteriaData/
+          du -sh AsteriaData
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VerifiedData
+          path: AsteriaData/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
   cross:
+    needs: data
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
@@ -31,14 +57,22 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add aarch64-apple-darwin
-          brew install msitools
           command -v cmake
       - name: Verify input and packaging
         run: |
           bash Tools/test.sh
           clang++ -arch arm64 -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -ITests/Headers -ISources -fsyntax-only Sources/*.mm Sources/*.cpp Tests/engine.cpp
           clang -arch arm64 -fobjc-arc -fsyntax-only Tools/icons.m
+      - uses: actions/download-artifact@v7
+        with:
+          name: VerifiedData
+          path: AsteriaData
+      - name: Verify transferred data
+        run: |
+          (cd AsteriaData && shasum -a 256 -c data.sha256)
+          echo "ASTERIA_PREPARED_DATA=$PWD/AsteriaData" >> "$GITHUB_ENV"
       - uses: actions/cache@v5
+        id: deps
         with:
           path: |
             ~/.cargo/registry
@@ -66,3 +100,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+      - name: Preserve compiled dependencies for a retry
+        if: failure() && steps.deps.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .build/target
+          key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh') }}
