@@ -1,7 +1,7 @@
-name: Asteria Mac (arm64)
+name: Asteria Mac (cross-build arm64)
 on:
   push:
-    branches: [ main ]
+    branches: [ ci/arm64-cross ]
     paths-ignore:
       - '**/*.md'
 
@@ -17,16 +17,16 @@ concurrency:
   group: apple-silicon-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  native:
-    runs-on: macos-15
+  cross:
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check Apple Silicon toolchain
+      - name: Prepare Xcode and Rust for Apple Silicon
         run: |
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           xcodebuild -version
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -45,7 +45,12 @@ jobs:
             ~/.cargo/git
             .build/target
           key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh') }}
-      - name: Build and test native IME
+      - name: Verify packaged Asteria models on the Intel host
+        env:
+          ASTERIA_BUILD_ARCH: x86_64
+          ASTERIA_LM_DEVICE: cpu
+        run: bash Tools/build.sh
+      - name: Cross-compile and package the Apple Silicon IME
         env:
           DICTIONARY_ONLY: ${{ inputs.dictionary_only }}
         run: |

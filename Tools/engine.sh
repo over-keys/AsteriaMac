@@ -1,8 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || { echo 'Apple Silicon のネイティブ環境が必要です。'; exit 1; }
+[[ "$(uname -s)" == Darwin ]] || { echo 'macOSが必要です。'; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=13.0
+arch=${1:-arm64}
+case "$arch" in
+    arm64) target=aarch64-apple-darwin ;;
+    x86_64) target=x86_64-apple-darwin ;;
+    *) exit 2 ;;
+esac
 mkdir -p .build
 src=$PWD/.build/upstream
 rev=6eab2a5af38650eb01218c4951f86ec16a8d07b7
@@ -19,7 +25,7 @@ git -C "$src" checkout -q --detach "$rev"
 git -C "$src" submodule update --init --depth 1 third_party/llama.cpp
 [[ "$(git -C "$src/third_party/llama.cpp" rev-parse HEAD)" == 7fe450e19305b828c199d602c23a8337aaa1f03b ]]
 git -C "$src" restore --source="$rev" -- crates/asteria-lm/{build.rs,csrc/shim.c} crates/asteria-engine-ffi/src/lib.rs
-python3 Tools/metal.py "$src"
+python3 Tools/metal.py "$src" "$arch"
 python3 - "$src" <<'PY_CHECK'
 import sys
 from pathlib import Path
@@ -31,8 +37,8 @@ PY_CHECK
 export CARGO_TARGET_DIR="$PWD/.build/target"
 export CMAKE_BUILD_PARALLEL_LEVEL=4
 unset ASTERIA_LM_NO_NATIVE
-(cd "$src" && cargo build --locked --release -p asteria-engine-ffi --target aarch64-apple-darwin)
-lib="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libasteria_engine_ffi.dylib"
+(cd "$src" && cargo build --locked --release -p asteria-engine-ffi --target "$target")
+lib="$CARGO_TARGET_DIR/$target/release/libasteria_engine_ffi.dylib"
 cp "$lib" .build/libasteria_engine_ffi.dylib
 install_name_tool -id '@rpath/libasteria_engine_ffi.dylib' .build/libasteria_engine_ffi.dylib
-lipo .build/libasteria_engine_ffi.dylib -verify_arch arm64
+lipo .build/libasteria_engine_ffi.dylib -verify_arch "$arch"
