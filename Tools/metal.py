@@ -8,7 +8,8 @@ def edit(path, old, new):
         raise ValueError(f"Unexpected source: {path} ({old!r})")
     path.write_text(s.replace(old, new), encoding='utf-8')
 
-def patch(root):
+def patch(root, arch="arm64"):
+    assert arch in ("arm64","x86_64")
     lm = root / 'crates/asteria-lm'
     b = lm / 'build.rs'
     edit(b, '.define("GGML_NATIVE", "OFF")', '''.define("GGML_NATIVE", "OFF")
@@ -18,6 +19,7 @@ def patch(root):
         .define("GGML_ACCELERATE", "ON")
         .define("GGML_CPU_KLEIDIAI", "OFF")
         .define("CMAKE_OSX_ARCHITECTURES", "arm64")''')
+    edit(b, '"CMAKE_OSX_ARCHITECTURES", "arm64"', f'"CMAKE_OSX_ARCHITECTURES", "{arch}"')
     edit(b, '"ggml-cpu", "ggml-base"', '"ggml-cpu", "ggml-metal", "ggml-base"')
     edit(b, '"macos" => println!("cargo:rustc-link-lib=dylib=c++"),', '''"macos" => {
             println!("cargo:rustc-link-lib=dylib=c++");
@@ -68,4 +70,4 @@ pub extern "C" fn asteria_mac_has_gpu() -> c_int {
 ''')
 
 if __name__ == '__main__':
-    patch(Path(sys.argv[1]))
+    patch(Path(sys.argv[1]), sys.argv[2] if len(sys.argv)>2 else "arm64")

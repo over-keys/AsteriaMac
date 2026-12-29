@@ -44,6 +44,8 @@ def fetch(name):
     return dest
 
 def copy_files(folder, out, required):
+    # On macOS the temporary root may be /var, a symlink to /private/var.
+    folder = folder.resolve()
     found = set()
     for file in folder.rglob('*'):
         if not file.is_file() or file.is_symlink() or folder not in file.resolve().parents:

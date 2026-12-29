@@ -29,6 +29,21 @@ class Packaging(unittest.TestCase):
             model.unlink()
             with self.assertRaises(ValueError): assets.copy_files(src,dst,assets.MODELS)
 
+    def test_symlinked_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/'src').mkdir()
+            (root/'tmp').symlink_to(root/'src',target_is_directory=True)
+            (root/'out').mkdir()
+            (root/'src/a').write_bytes(b'abc')
+            (root/'src/b').symlink_to(root/'outside')
+            (root/'outside').write_bytes(b'skip')
+            assets.copy_files(root/'tmp',root/'out',('a',))
+            self.assertEqual((root/'out/a').read_bytes(),b'abc')
+            with self.assertRaises(ValueError):
+                assets.copy_files(root/'tmp',root/'out',('b',))
+            self.assertFalse((root/'out/b').exists())
+
     def test_integrity(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=Path(tmp)/'tmp'
