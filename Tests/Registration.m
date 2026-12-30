@@ -62,20 +62,38 @@ static int exercise(void) {
     TISInputSourceRef old=TISCopyCurrentKeyboardInputSource();
     NSString *wanted=@"org.asteriamac.inputmethod.Asteria.base";
     NSDictionary *filter=@{(__bridge NSString *)kTISPropertyBundleID:@"org.asteriamac.inputmethod.Asteria"};
-    NSArray *items=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true));
-    TISInputSourceRef kana=NULL;
-    for(id item in items) {
-        TISInputSourceRef src=(__bridge TISInputSourceRef)item;
-        NSString *sid=(__bridge NSString *)TISGetInputSourceProperty(src,kTISPropertyInputSourceID);
-        if([sid isEqualToString:wanted]) kana=src;
-        if([sid isEqualToString:@"org.asteriamac.inputmethod.Asteria"] || [sid isEqualToString:wanted])
-            NSLog(@"Enable %@ = %d",sid,(int)TISEnableInputSource(src));
-    }
     int rc=2;
     @try {
-        if(!kana) return rc;
-        pump(0.5);
-        NSLog(@"Select Japanese = %d",(int)TISSelectInputSource(kana));
+        for(NSString *sid in @[@"org.asteriamac.inputmethod.Asteria",wanted]) {
+            NSDictionary *match=@{(__bridge NSString *)kTISPropertyInputSourceID:sid};
+            NSArray *list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)match,true));
+            if(list.count==0) return 2;
+            TISInputSourceRef src=(__bridge TISInputSourceRef)list.firstObject;
+            if(![(__bridge NSNumber *)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsEnabled) boolValue])
+                NSLog(@"Enable %@ = %d",sid,(int)TISEnableInputSource(src));
+            pump(3);
+        }
+        for(int i=0;i<3;i++) {
+            NSArray *list=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true));
+            for(id item in list) {
+                TISInputSourceRef src=(__bridge TISInputSourceRef)item;
+                NSLog(@"Source %@ enabled=%@ selectCapable=%@ selected=%@",
+                    (__bridge id)TISGetInputSourceProperty(src,kTISPropertyInputSourceID),
+                    (__bridge id)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsEnabled),
+                    (__bridge id)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelectCapable),
+                    (__bridge id)TISGetInputSourceProperty(src,kTISPropertyInputSourceIsSelected));
+            }
+            NSArray *available=CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter,false));
+            NSLog(@"Enabled list count %lu, System Settings running = %lu",(unsigned long)available.count,
+                (unsigned long)[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.systempreferences"].count);
+            for(id item in available) {
+                TISInputSourceRef src=(__bridge TISInputSourceRef)item;
+                NSString *sid=(__bridge NSString *)TISGetInputSourceProperty(src,kTISPropertyInputSourceID);
+                if([sid isEqualToString:wanted]) NSLog(@"Select Japanese = %d",(int)TISSelectInputSource(src));
+            }
+            pump(2);
+            if([sourceID() isEqualToString:wanted]) break;
+        }
         pump(1.5);
         NSLog(@"Active input source %@, input context %@",sourceID(),v.inputContext.selectedKeyboardInputSource);
         if(![sourceID() isEqualToString:wanted]) return 3;

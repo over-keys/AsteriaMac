@@ -22,6 +22,7 @@
 #include "../Sources/Controller.mm"
 #undef main
 #undef IMKInputController
+#ifndef INSTALLED_DICTIONARY
 #include <thread>
 #include <iostream>
 
@@ -44,6 +45,53 @@ Output Engine::run(const Query& q,const std::atomic_bool&,unsigned) const {
     return o;
 }
 }
+#else
+// Same controller with an NSTextView and the actual installed dictionary engine.
+// Only the IMK IPC transport is replaced by MemoryBase.
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [prefs() registerDefaults:@{@"AI":@NO,@"Learn":@NO,@"Effort":@6,@"Context":@NO,
+            @"Smart":@YES,@"Live":@NO,@"Kotoeri":@YES,@"Private":@NO}];
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(70,70,480,180)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        NSTextView *field=[[NSTextView alloc] initWithFrame:window.contentView.bounds];
+        field.richText=NO;
+        [window.contentView addSubview:field];
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:field];
+        AsteriaController *ctl=[[AsteriaController alloc] initWithServer:nil delegate:nil client:field];
+        for(int i=0;i<500 && backend().status(false)==ASTERIA_ENGINE_STATUS_LOADING;i++)
+            [NSThread sleepForTimeInterval:0.01];
+        auto send=[&](unsigned short code,NSString *text,NSUInteger flags=0){
+            NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+               timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+               characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
+            [ctl handleEvent:event client:field];
+        };
+        auto type=[&]{
+            unsigned short codes[]={kVK_ANSI_N,kVK_ANSI_I,kVK_ANSI_H,kVK_ANSI_O,kVK_ANSI_N,kVK_ANSI_G,kVK_ANSI_O};
+            for(int i=0;i<7;i++) send(codes[i],[@"nihongo" substringWithRange:NSMakeRange(i,1)]);
+        };
+        type();
+        NSLog(@"Dictionary NSTextView preedit=%@ marked=%d",field.string,(int)field.hasMarkedText);
+        if(![field.string isEqualToString:@"にほんご"] || !field.hasMarkedText) return 1;
+        send(kVK_Space,@" ");
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+        NSLog(@"Dictionary NSTextView converted=%@ marked=%d",field.string,(int)field.hasMarkedText);
+        send(kVK_Return,@"\r");
+        NSLog(@"Dictionary NSTextView committed=%@ marked=%d",field.string,(int)field.hasMarkedText);
+        if(![field.string isEqualToString:@"日本語"] || field.hasMarkedText) return 2;
+        [field setString:@""];
+        type(); send(kVK_ANSI_K,@"k",NSEventModifierFlagControl);
+        send(kVK_ANSI_M,@"m",NSEventModifierFlagControl);
+        NSLog(@"Dictionary NSTextView Ctrl-K Ctrl-M=%@ marked=%d",field.string,(int)field.hasMarkedText);
+        if(![field.string isEqualToString:@"ニホンゴ"] || field.hasMarkedText) return 3;
+        return 0;
+    }
+}
+#endif
+#ifndef INSTALLED_DICTIONARY
 @interface ProbeClient : NSObject
 @property(copy) NSString *marked;
 @property(copy) NSString *committed;
@@ -161,3 +209,5 @@ int main() {
         return 0;
     }
 }
+
+#endif

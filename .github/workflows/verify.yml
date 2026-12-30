@@ -46,7 +46,20 @@ jobs:
           for data in genmai-310M-q8_0.gguf tinyswallow-1.5b-q5_k_m.gguf zenz-v2.5-small-q8_0.gguf asteria_system.dict KotoriEnglish.tsv; do
             test -s "$APP/Contents/Resources/Data/$data"
           done
+      - name: Use the installed library and dictionary with an NSTextView and local controller
+        timeout-minutes: 3
+        run: |
+          probe="$RUNNER_TEMP/Probe.app/Contents"
+          mkdir -p "$probe/MacOS" "$probe/Resources/Data"
+          cp "$APP/Contents/Resources/"*.tsv "$probe/Resources/"
+          cp "$APP/Contents/Resources/Data/asteria_system.dict" "$probe/Resources/Data/"
+          cp Info.plist "$probe/"
+          plutil -replace CFBundleExecutable -string Probe "$probe/Info.plist"
+          plutil -replace CFBundleIdentifier -string org.asteriamac.DictProbe "$probe/Info.plist"
+          clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -DINSTALLED_DICTIONARY -ISources -ITests/Headers Tests/Events.mm Sources/Input.cpp Sources/Engine.cpp Sources/Panel.mm -framework InputMethodKit -framework Cocoa -framework Carbon -framework QuartzCore -L"$APP/Contents/Frameworks" -lasteria_engine_ffi -Wl,-rpath,"$APP/Contents/Frameworks" -o "$probe/MacOS/Probe"
+          "$probe/MacOS/Probe"
       - name: Start the installed app, verify registration and exercise a local NSTextView
+        if: always() && steps.install.outcome == 'success'
         timeout-minutes: 3
         run: |
           clang -fobjc-arc -Wno-deprecated-declarations Tests/Registration.m -framework Cocoa -framework Carbon -o registration
