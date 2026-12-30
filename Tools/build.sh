@@ -54,12 +54,15 @@ codesign --verify --deep --strict --verbose=2 "$app"
 if [[ "$arch" == "$host" ]]; then "$bin" --check; fi
 if [[ "$arch" != arm64 ]]; then exit 0; fi
 otool -L "$bin" "$lib"
-pkg="AsteriaMac-0.1.0-$suffix.pkg"
-pkgbuild --root "$stage" --identifier org.asteriamac.pkg --version 0.1.0 \
+version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)
+pkg="AsteriaMac-$version-$suffix.pkg"
+pkgbuild --root "$stage" --identifier org.asteriamac.pkg --version "$version" \
     --install-location "/Library/Input Methods" --ownership recommended "dist/$pkg"
 pkgutil --payload-files "dist/$pkg" >.build/payload.txt
 grep -q 'AsteriaMac.app/Contents/MacOS/AsteriaMac$' .build/payload.txt
 grep -q 'AsteriaMac.app/Contents/Resources/Data/asteria_system.dict$' .build/payload.txt
 if [[ "$#" == 0 ]]; then grep -q 'genmai-310M-q8_0.gguf$' .build/payload.txt; fi
 (cd dist && shasum -a 256 "$pkg" > "$pkg.sha256")
+cp Resources/Install.txt dist/
+cat "dist/$pkg.sha256"
 echo "作成完了  $PWD/dist/$pkg"

@@ -22,6 +22,15 @@ concurrency:
   group: apple-silicon-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  events:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check controller key sequences and privacy boundaries
+        run: bash Tools/controller-test.sh
   data:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -52,7 +61,7 @@ jobs:
           compression-level: 0
           retention-days: 1
   package:
-    needs: data
+    needs: [data, events]
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
@@ -112,6 +121,14 @@ jobs:
           else
             bash Tools/build.sh
           fi
+      - name: Verify installation, conversion, registration and setup on arm64
+        if: runner.arch == 'ARM64'
+        timeout-minutes: 8
+        env:
+          ASTERIA_LM_DEVICE: cpu
+        run: |
+          bash Tools/controller-test.sh
+          bash Tools/verify-install.sh
       - uses: actions/upload-artifact@v6
         with:
           name: AsteriaMac-arm64

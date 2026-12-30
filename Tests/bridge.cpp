@@ -2,11 +2,13 @@
 #include "Engine.hpp"
 #include <cassert>
 #include <iostream>
+#include <thread>
 using namespace ast;
 struct AsteriaEngine { bool ai; };
 struct AsteriaEngineResult { bool ranked; };
 static int calls=0,freed=0,closed=0,preset=0,learned=0;
 static bool timeout=false;
+static std::atomic<bool> blocked{false},entered{false},aborted{false};
 static int state=ASTERIA_ENGINE_STATUS_READY;
 extern "C" {
 uint32_t asteria_engine_abi_version(){return ASTERIA_ENGINE_ABI_VERSION;}
@@ -20,7 +22,7 @@ AsteriaEngine* asteria_engine_open(const char* path,const char* model,const char
     return new AsteriaEngine{model!=nullptr};
 }
 void asteria_engine_close(AsteriaEngine* h){delete h; ++closed;}
-void asteria_engine_cancel(AsteriaEngine*){}
+void asteria_engine_cancel(AsteriaEngine* h){assert(h && h->ai); aborted=true;}
 int asteria_engine_status(const AsteriaEngine* h) {return !h?2:(h->ai?state:1);}
 void asteria_engine_set_think_preset(AsteriaEngine*,int level){preset=level;}
 int asteria_engine_choose(AsteriaEngine* h,const AsteriaEngineKey* keys,size_t n,
@@ -29,6 +31,12 @@ int asteria_engine_choose(AsteriaEngine* h,const AsteriaEngineKey* keys,size_t n
     ++calls;
     assert(string(reading)=="はし" && string(left)=="川の" && string(following)=="を渡る");
     assert(n==5 && string(keys[4].key)=="i" && keys[4].time_ms==140);
+    if(h->ai && blocked) {
+        entered=true;
+        auto end=std::chrono::steady_clock::now()+std::chrono::milliseconds(ms);
+        while(!aborted && std::chrono::steady_clock::now()<end) std::this_thread::yield();
+        return ASTERIA_ENGINE_TIMEOUT;
+    }
     if(h->ai && timeout) return ASTERIA_ENGINE_TIMEOUT;
     if(!h->ai) assert(ms==450);
     *out=new AsteriaEngineResult{h->ai}; return ASTERIA_ENGINE_OK;
@@ -69,11 +77,24 @@ int main(int argc,char** argv){
         state=ASTERIA_ENGINE_STATUS_FAILED;
         a=e.run(q,stopped);assert(a.fromDictionary && calls==4);
         state=ASTERIA_ENGINE_STATUS_LOADING;
-        a=e.run(q,stopped,1);assert(a.fromDictionary && calls==5);
+        auto before=std::chrono::steady_clock::now();
+        a=e.run(q,stopped);assert(a.fromDictionary && calls==5);
+        assert(std::chrono::steady_clock::now()-before<std::chrono::milliseconds(200));
         stopped=true;
         assert(e.run(q,stopped).rows.empty() && calls==5);
         stopped=false;state=ASTERIA_ENGINE_STATUS_READY;
         a=e.run(s.query(false,6),stopped);assert(a.fromDictionary && calls==6);
+        blocked=true;
+        std::thread caller([&]{a=e.run(q,stopped);});
+        while(!entered) std::this_thread::yield();
+        std::atomic_bool other{true};
+        e.cancel(other);
+        assert(!aborted);
+        stopped=true;
+        e.cancel(stopped);
+        caller.join();
+        assert(aborted && a.rows.empty() && calls==7);
+        std::cout<<"Immediate dictionary and request-specific cancellation passed"<<std::endl;
     }
     assert(closed==2 && freed==5);
     std::cout<<"FFI fixture: ranking, context, keys, learning, timeout, failure, cancellation and ownership passed\n";

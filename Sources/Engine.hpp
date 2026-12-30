@@ -4,6 +4,7 @@
 #include "asteria_engine.h"
 #include <atomic>
 #include <memory>
+#include <mutex>
 
 namespace ast {
 struct Output {
@@ -13,6 +14,9 @@ struct Output {
 class Engine {
     AsteriaEngine* dictionary=nullptr;
     AsteriaEngine* ai=nullptr;
+    // Conversion is serialized. Cancellation can arrive from a different IMK client.
+    mutable std::mutex lock;
+    mutable const std::atomic_bool* active=nullptr;
     static Results request(AsteriaEngine*,const Query&,unsigned,bool&);
 public:
     explicit Engine(const string& data,const string& history,bool loadAI=true);
@@ -21,7 +25,7 @@ public:
     Engine& operator=(const Engine&)=delete;
     bool gpu() const;
     int status(bool useAI) const;
-    void cancel() const;
+    void cancel(const std::atomic_bool& owner) const;
     Output run(const Query&,const std::atomic_bool& cancelled,unsigned timeout=1800) const;
     void learn(const Session&) const;
 };

@@ -3,6 +3,7 @@
 #import <Carbon/Carbon.h>
 #import <InputMethodKit/InputMethodKit.h>
 #import "Panel.hpp"
+#import "Setup.hpp"
 #include "Engine.hpp"
 #include <atomic>
 #include <cmath>
@@ -113,6 +114,7 @@ void addUserEntries(Results& results,const Text& reading) {
     std::shared_ptr<Output> _preview;
     NSMutableArray<NSEvent*> *_waiting;
     BOOL _requested, _direct, _privateOnce, _marked, _literal, _debouncing, _flushing;
+    NSUInteger _trimCommit;
     NSString *_status;
 }
 - (id)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient {
@@ -135,7 +137,11 @@ void addUserEntries(Results& results,const Text& reading) {
 }
 - (NSUInteger)recognizedEvents:(id)sender {return NSEventMaskKeyDown;}
 - (void)invalidateRequest {
-    if(_token) { _token->store(true); _token.reset(); }
+    if(_token) {
+        _token->store(true);
+        if(!_debouncing && !_preview) backend().cancel(*_token);
+        _token.reset();
+    }
     _preview.reset();
     _debouncing=NO;
     _requested=NO;
@@ -180,6 +186,25 @@ void addUserEntries(Results& results,const Text& reading) {
 - (NSAttributedString *)originalString:(id)sender {
     return [[NSAttributedString alloc] initWithString:ns(_state->reading())];
 }
+// After Return the application would normally receive Backspace itself.
+// For events already consumed during asynchronous conversion, fold subsequent
+// deletes into that commit. Never erase text preceding the composition.
+- (void)replay:(NSArray<NSEvent*> *)events client:(id)sender {
+    for(NSUInteger i=0;i<events.count;++i) {
+        NSEvent *e=events[i];
+        if(!_requested && _state->converting() &&
+           inputTables().command(keyName(e),true,enabled(@"Kotoeri"))=="Commit") {
+            while(i+1<events.count && keyName(events[i+1])=="Backspace") {
+                ++i;
+                ++_trimCommit;
+            }
+        }
+        BOOL handled=[self handleEvent:e client:sender];
+        _trimCommit=0;
+        if(!handled && (e.keyCode==kVK_Return || e.keyCode==kVK_ANSI_KeypadEnter))
+            [sender insertText:@"\n" replacementRange:replacement()];
+    }
+}
 - (void)commitComposition:(id)sender {
     if(!_state || _state->empty()) { [_panel orderOut:nil]; return; }
     if (_requested && _waiting.count && !_flushing) {
@@ -190,16 +215,17 @@ void addUserEntries(Results& results,const Text& reading) {
         [_waiting removeAllObjects];
         [self invalidateRequest];
         _state->convert({},false);
-        for(NSEvent *event in events) {
-            if(![self handleEvent:event client:sender] && event.keyCode==kVK_Return)
-                [sender insertText:@"\n" replacementRange:replacement()];
-        }
+        [self replay:events client:sender];
         _flushing=NO;
         if(_state->empty()) return;
     }
     auto& s=*_state;
     NSString *value=(s.converting() || [self hasLive])?[self visibleString]:ns(s.reading());
-    if(s.converting() && enabled(@"Learn") && enabled(@"AI") && !enabled(@"Private") && !_privateOnce && !_literal)
+    for(NSUInteger n=0;n<_trimCommit && value.length;++n) {
+        NSRange last=[value rangeOfComposedCharacterSequenceAtIndex:value.length-1];
+        value=[value substringToIndex:last.location];
+    }
+    if(!_trimCommit && s.converting() && enabled(@"Learn") && enabled(@"AI") && !enabled(@"Private") && !_privateOnce && !_literal)
         backend().learn(s);
     [self resetSession];
     [sender insertText:value replacementRange:replacement()];
@@ -246,10 +272,7 @@ void addUserEntries(Results& results,const Text& reading) {
         _token=std::make_shared<std::atomic_bool>(false);
         [self refineSegment:s.focus replace:NO];
     }
-    for(NSEvent *e in events) {
-        if(![self handleEvent:e client:self.client] && e.keyCode==kVK_Return)
-            [self.client insertText:@"\n" replacementRange:replacement()];
-    }
+    [self replay:events client:self.client];
 }
 - (void)startConversion:(BOOL)explicitRequest {
     if(_state->empty() || _state->converting()) return;
@@ -430,7 +453,10 @@ void addUserEntries(Results& results,const Text& reading) {
         return NO;
     }
     if(s.raw.size()>=512) [self commitComposition:sender];
-    if(s.empty()) readContext(s,sender);
+    if(s.empty()) {
+        _privateOnce=enabled(@"Private");
+        readContext(s,sender);
+    }
     s.insert((char)[chars characterAtIndex:0],(uint64_t)(e.timestamp*1000));
     [self afterEdit];
     return YES;
@@ -459,6 +485,22 @@ void addUserEntries(Results& results,const Text& reading) {
         [prefs() setBool:!enabled(name) forKey:name];
     }
     if(_state && !_state->empty()) {
+        if(tag==25) {
+            // Latch privacy across both toggle directions. Never reuse a preview
+            // or a context captured before the transition.
+            _privateOnce=YES;
+            _state->left.clear();
+            _state->following.clear();
+            if(enabled(@"Private") && !_literal) {
+                bool convert=_requested || _state->converting();
+                [self invalidateRequest];
+                if(_state->converting()) _state->revert();
+                [self drawState];
+                if(convert) [self startConversion:YES];
+                else [self afterEdit];
+            }
+            return;
+        }
         if(_requested) {
             [self commitComposition:self.client];
             return;
@@ -520,6 +562,7 @@ int main(int argc,const char **argv) {
         if(argc>1 && string(argv[1])=="--check") {
             return inputTables().rules.size()>200 && NSClassFromString([bundle objectForInfoDictionaryKey:@"InputMethodServerControllerClass"])==AsteriaController.class ? 0:1;
         }
+        if(argc==2 && string(argv[1])=="--setup") return setup::activate();
         static IMKServer *server;
         server=[[IMKServer alloc] initWithName:connection bundleIdentifier:bundle.bundleIdentifier];
         if(!server) return 2;

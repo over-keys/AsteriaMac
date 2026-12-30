@@ -68,7 +68,16 @@ def patch(root, arch="arm64"):
         params.load_mode = LLAMA_LOAD_MODE_NONE;
     }
     return llama_model_load_from_file(path, params);''')
-    with (root/'crates/asteria-engine-ffi/src/lib.rs').open('a', encoding='utf-8') as out:
+    # Use Asteria's bundled candidate generation and scoring, not string
+    # replacement. The upstream table only contrasts 回答 and 解答.
+    ffi = root/'crates/asteria-engine-ffi/src/lib.rs'
+    edit(ffi, '        h.load_bundled_defaults();', '''        h.load_bundled_defaults();
+        let thaw = "冷凍、凍結、凍った、凍らせ、冷蔵庫、自然解凍、電子レンジ、圧縮ファイル、圧縮した、圧縮フォルダ、アーカイブ、ZIPファイル、zipファイル";
+        h.add_default("かいとう", "解凍", "回答", thaw);
+        h.add_default("かいとう", "解凍", "解答", thaw);
+        h.add_default("かいとう", "回答", "解凍", "質問、問い合わせ、問合せ、アンケート、照会、返答");
+        h.add_default("かいとう", "解答", "解凍", "問題集、答案、数学、設問、模範解答、試験問題");''')
+    with ffi.open('a', encoding='utf-8') as out:
         out.write('''
 #[no_mangle]
 pub extern "C" fn asteria_mac_has_gpu() -> c_int {

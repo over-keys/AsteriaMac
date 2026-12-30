@@ -23,7 +23,10 @@ bool Engine::gpu() const {
     return status(true)==ASTERIA_ENGINE_STATUS_READY && asteria_mac_has_gpu()!=0;
 }
 int Engine::status(bool useAI) const {return asteria_engine_status(useAI?ai:dictionary);}
-void Engine::cancel() const {if(ai) asteria_engine_cancel(ai);}
+void Engine::cancel(const std::atomic_bool& owner) const {
+    std::lock_guard<std::mutex> guard(lock);
+    if(ai && active==&owner) asteria_engine_cancel(ai);
+}
 Results Engine::request(AsteriaEngine* handle,const Query& q,unsigned ms,bool& ranked) {
     Results values;
     if(!handle || q.reading.empty()) return values;
@@ -53,20 +56,33 @@ Results Engine::request(AsteriaEngine* handle,const Query& q,unsigned ms,bool& r
 Output Engine::run(const Query& q,const std::atomic_bool& cancelled,unsigned timeout) const {
     using namespace std::chrono;
     Output out;
-    auto wait=[&](bool wantAI, unsigned limit){
-        auto end=steady_clock::now()+milliseconds(limit);
-        while(!cancelled && status(wantAI)==ASTERIA_ENGINE_STATUS_LOADING && steady_clock::now()<end)
-            std::this_thread::sleep_for(milliseconds(12));
-        return !cancelled && status(wantAI)==ASTERIA_ENGINE_STATUS_READY;
-    };
-    if(q.ai && wait(true,std::min(1700u,timeout))) {
+    // The dictionary can answer while the independent AI worker warms up.
+    if(!cancelled && q.ai && status(true)==ASTERIA_ENGINE_STATUS_READY) {
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if(cancelled) return {};
+            active=&cancelled;
+        }
+        struct ClearOwner {
+            const Engine& engine;
+            ~ClearOwner() {
+                std::lock_guard<std::mutex> guard(engine.lock);
+                engine.active=nullptr;
+            }
+        } clear{*this};
         asteria_engine_set_think_preset(ai,q.preset);
-        out.rows=request(ai,q,timeout,out.ranked);
+        if(!cancelled) out.rows=request(ai,q,timeout,out.ranked);
     }
-    if(out.rows.empty() && !cancelled && wait(false,600)) {
+    if(cancelled) return {};
+    if(out.rows.empty()) {
+        auto end=steady_clock::now()+milliseconds(600);
+        while(!cancelled && status(false)==ASTERIA_ENGINE_STATUS_LOADING && steady_clock::now()<end)
+            std::this_thread::sleep_for(milliseconds(12));
+        if(cancelled || status(false)!=ASTERIA_ENGINE_STATUS_READY) return {};
         out.rows=request(dictionary,q,450,out.ranked);
         out.fromDictionary=true;
     }
+    if(cancelled) return {};
     return out;
 }
 void Engine::learn(const Session& s) const {

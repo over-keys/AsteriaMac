@@ -33,11 +33,20 @@ int main(int argc,char** argv) {
              <<" n="<<out.rows.size()<<" latency_ms="<<ms.count()<<std::endl;
     if(!found) return 1;
     if(ai) {
-        for(auto& context:{U"冷凍のピザを買った。",U"メールで質問が届いた。"}) {
+        for(auto& [context,expected]:vector<std::pair<Text,Text>>{
+                {U"冷凍のピザを買った。",U"解凍"},
+                {U"メールで質問が届いた。",U"回答"},
+                {U"圧縮ファイルを受け取った。",U"解凍"}}) {
             q.reading=U"すぐにかいとうする"; q.left=context;
             out=engine.run(q,cancel,testTimeoutMs);
             if(!valid(out)) return 1;
-            std::cout<<utf8(context)<<" → "<<utf8(joined(out.rows[0]))<<std::endl;
+            auto top=joined(out.rows[0]);
+            std::cout<<utf8(context)<<" → "<<utf8(top)<<std::endl;
+            if(top.find(expected)==Text::npos) {
+                for(auto& row:out.rows) std::cerr<<utf8(joined(row))<<" ";
+                std::cerr<<"expected "<<utf8(expected)<<std::endl;
+                return 1;
+            }
         }
     }
     return 0;
