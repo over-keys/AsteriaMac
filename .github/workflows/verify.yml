@@ -58,7 +58,7 @@ jobs:
           plutil -replace CFBundleIdentifier -string org.asteriamac.DictProbe "$probe/Info.plist"
           clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -DINSTALLED_DICTIONARY -ISources -ITests/Headers Tests/Events.mm Sources/Input.cpp Sources/Engine.cpp Sources/Panel.mm -framework InputMethodKit -framework Cocoa -framework Carbon -framework QuartzCore -L"$APP/Contents/Frameworks" -lasteria_engine_ffi -Wl,-rpath,"$APP/Contents/Frameworks" -o "$probe/MacOS/Probe"
           "$probe/MacOS/Probe"
-      - name: Start the installed app, verify registration and exercise a local NSTextView
+      - name: Verify startup and registration on the clean Mac
         if: always() && steps.install.outcome == 'success'
         timeout-minutes: 3
         run: |
@@ -71,6 +71,14 @@ jobs:
           kill -0 "$pid"
           ./registration "$APP"
           kill -0 "$pid"
+      - name: Check whether macOS allows selecting the installed input method
+        if: always() && steps.install.outcome == 'success'
+        timeout-minutes: 2
+        run: |
+          "$APP/Contents/MacOS/AsteriaMac" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 3
           ./registration "$APP" --text-view
           kill -0 "$pid"
   events:

@@ -47,7 +47,19 @@ Output Engine::run(const Query& q,const std::atomic_bool&,unsigned) const {
 }
 #else
 // Same controller with an NSTextView and the actual installed dictionary engine.
-// Only the IMK IPC transport is replaced by MemoryBase.
+// Bridge the IMK client's selectionRange argument to NSTextInputClient's
+// selectedRange. System IPC handles this mapping in a normal input session.
+@interface LocalTextView : NSTextView
+@end
+@implementation LocalTextView
+- (void)setMarkedText:(id)value selectionRange:(NSRange)selection replacementRange:(NSRange)range {
+    [super setMarkedText:value selectedRange:selection replacementRange:range];
+}
+- (NSDictionary *)attributesForCharacterIndex:(NSUInteger)i lineHeightRectangle:(NSRect *)line {
+    *line=[self firstRectForCharacterRange:NSMakeRange(i,0) actualRange:NULL];
+    return @{};
+}
+@end
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -55,7 +67,7 @@ int main(void) {
             @"Smart":@YES,@"Live":@NO,@"Kotoeri":@YES,@"Private":@NO}];
         NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(70,70,480,180)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-        NSTextView *field=[[NSTextView alloc] initWithFrame:window.contentView.bounds];
+        LocalTextView *field=[[LocalTextView alloc] initWithFrame:window.contentView.bounds];
         field.richText=NO;
         [window.contentView addSubview:field];
         [window makeKeyAndOrderFront:nil];
