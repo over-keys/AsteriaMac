@@ -1,6 +1,18 @@
 # Asteria Mac
 
-[aruiki/Asteria-Japanese-IME v5.18.2](https://github.com/aruiki/Asteria-Japanese-IME/tree/6eab2a5af38650eb01218c4951f86ec16a8d07b7) の非公式 Apple Silicon 移植版。M2、macOS 13 以降を対象とする開発版です。実機での動作確認は未完了です。
+[aruiki/Asteria-Japanese-IME v5.18.2](https://github.com/aruiki/Asteria-Japanese-IME/tree/6eab2a5af38650eb01218c4951f86ec16a8d07b7) の非公式 Apple Silicon 移植版。M2、macOS 13 以降を対象とする開発版です。macOS 26 arm64 の [GitHub Actions](https://github.com/over-keys/AsteriaMac/actions/runs/52641976676) でビルドと CPU 変換を確認しました。M2 実機での入力と Metal の動作は未確認です。
+
+## GitHub Actions でビルドした版を使う
+
+1. GitHub にログインし、[Apple Silicon ビルド](https://github.com/over-keys/AsteriaMac/actions/workflows/apple-silicon.yml) で緑のチェックが付いた main の実行を開きます。
+2. ページ下部の Artifacts から **AsteriaMac-arm64** をダウンロードし、ZIP を展開します。VerifiedData はビルド途中のデータです。インストーラは AsteriaMac-arm64 にだけ含まれます。
+3. ZIP を展開したフォルダで、下のコマンドを実行すると、同梱の SHA-256 とファイルの一致を確認できます。
+
+~~~sh
+shasum -a 256 -c *.pkg.sha256
+~~~
+
+4. 以下の「インストール」に進みます。GitHub Actions 版の利用には Xcode、Homebrew、Rust は不要です。
 
 ## Macでのビルド
 
@@ -11,8 +23,14 @@
 bash Build.command
 ~~~
 
-3. 自動テストが成功すると dist に AsteriaMac-0.1.0-arm64.pkg と SHA-256 ができます。アプリにはローカル署名を施します。インストーラは Developer ID 未署名・未公証です。作成したパッケージを開いてインストールし、ログアウトして再度ログインしてください。
-4. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」→「日本語」で Asteria Mac を追加します。メニューバーの入力メニューから **キー操作 → ことえり風** を選べます。初期値は Asteria 標準です。
+3. 自動テストが成功すると dist に AsteriaMac-0.1.0-arm64.pkg と SHA-256 ができます。
+
+## インストール
+
+アプリはアドホック署名済みです。**インストーラは Developer ID 未署名・未公証**なので macOS で開けない場合があります。
+
+1. パッケージを開いてインストールし、ログアウトして再度ログインします。
+2. 「システム設定」→「キーボード」→「テキスト入力」の「編集」→「＋」→「日本語」で Asteria Mac を追加します。メニューバーの入力メニューから **キー操作 → ことえり風** を選べます。初期値は Asteria 標準です。
 
 本家の Windows インストーラを実行する必要はありません。ビルド時に本家配布の MSI 2本（合計約1.66 GB）を取得し、サイズと SHA-256 の一致を確認します。Windows バイナリを実行せず、モデル、辞書、ライセンス表示などを抽出します。入力時はローカルで処理します。
 
@@ -41,7 +59,9 @@ bash Build.command
 
 ## GitHub Actions
 
-[Apple Silicon ビルド](https://github.com/over-keys/AsteriaMac/actions/workflows/apple-silicon.yml) は main のコード変更時に実行されます。手動でも実行でき、dictionary_only で辞書版を選択できます。成功した実行の Artifacts から AsteriaMac-arm64 をダウンロードすると、インストーラと SHA-256 が入っています。保存期間は7日間です。
+[Apple Silicon ビルド](https://github.com/over-keys/AsteriaMac/actions/workflows/apple-silicon.yml) は main のコード変更時に実行されます。「Run workflow」で手動実行する場合も、通常版は macos-26、dictionary_only のチェックなしでビルドできます。辞書版にはチェックを入れます。成果物の保存期間は7日間です。
+
+データの抽出は Ubuntu で行い、Mac に転送後に再度 SHA-256 を照合します。macos-26 と macos-15 は arm64 でビルドと実行テストを行います。macos-15-intel は予備の設定で、実行テストは Intel 上で行い、配布用に arm64 をクロスコンパイルします。いずれも Actions での推論テストは CPU を指定します。インストール後のアプリは Metal の利用を試みます。
 
 ## 削除
 
