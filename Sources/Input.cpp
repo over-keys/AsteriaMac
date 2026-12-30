@@ -75,6 +75,36 @@ string Tables::command(const string& key,bool conv,bool useKotoeri) const {
     if(!conv && key=="Down") return "Convert";
     return common.count(key)?common.at(key):"";
 }
+// Use only existing candidates that differ in one homophone. Keep the
+// original sentence, segmentation and alternatives if the cues conflict.
+void preferContextVariant(const Query& q,Results& rows) {
+    if(!q.ai || rows.size()<2) return;
+    const auto at=q.reading.find(U"かいとう");
+    if(at==Text::npos || q.reading.find(U"かいとう",at+4)!=Text::npos) return;
+    const Text top=joined(rows.front());
+    auto word=top.find(U"回答");
+    if(word==Text::npos) word=top.find(U"解答");
+    if(word==Text::npos) return;
+    // Bound the topic to the current and immediately preceding sentence.
+    Text context=q.left+top.substr(0,word);
+    const auto last=context.find_last_of(U"。！？!?\n");
+    if(last!=Text::npos && last>0) {
+        const auto prior=context.find_last_of(U"。！？!?\n",last-1);
+        if(prior!=Text::npos) context.erase(0,prior+1);
+    }
+    auto matches=[&](std::initializer_list<const char32_t*> cues) {
+        for(auto cue:cues) if(context.find(cue)!=Text::npos) return true;
+        return false;
+    };
+    if(!matches({U"冷凍",U"凍らせ",U"凍った",U"圧縮ファイル",U"圧縮した",U"圧縮フォルダ",
+                 U"ZIPファイル",U"zipファイル",U"アーカイブファイル"})) return;
+    if(matches({U"質問",U"問い合わせ",U"問合せ",U"アンケート",U"返答",U"照会",U"設問",
+                U"試験",U"問題",U"回答",U"解答",U"返信",U"クイズ"})) return;
+    const Text wanted=top.substr(0,word)+U"解凍"+top.substr(word+2);
+    auto it=std::find_if(rows.begin()+1,rows.end(),[&](const Sentence& s){ return joined(s)==wanted; });
+    if(it!=rows.end()) std::rotate(rows.begin(),it,it+1);
+}
+
 void Session::revert() {
     focus=walkIndex=0; segments.clear(); walk.clear(); walking=false;
 }

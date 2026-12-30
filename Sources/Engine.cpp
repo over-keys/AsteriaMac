@@ -83,6 +83,7 @@ Output Engine::run(const Query& q,const std::atomic_bool& cancelled,unsigned tim
         out.fromDictionary=true;
     }
     if(cancelled) return {};
+    preferContextVariant(q,out.rows);
     return out;
 }
 void Engine::learn(const Session& s) const {

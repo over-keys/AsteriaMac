@@ -27,7 +27,7 @@
 #include <iostream>
 
 static int learns=0;
-static std::atomic<int> rankings{0};
+static std::atomic<int> rankings{0},contextReads{0};
 namespace ast {
 Engine::Engine(const string&,const string&,bool) {}
 Engine::~Engine()=default;
@@ -99,6 +99,11 @@ int main(void) {
         send(kVK_ANSI_M,@"m",NSEventModifierFlagControl);
         NSLog(@"Dictionary NSTextView Ctrl-K Ctrl-M=%@ marked=%d",field.string,(int)field.hasMarkedText);
         if(![field.string isEqualToString:@"ニホンゴ"] || field.hasMarkedText) return 3;
+        [field setString:@""];
+        type(); send(kVK_Space,@" "); send(kVK_Return,@"\r"); send(kVK_Delete,@"\177");
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+        NSLog(@"Dictionary NSTextView Return then Backspace=%@ marked=%d",field.string,(int)field.hasMarkedText);
+        if(![field.string isEqualToString:@"日本"] || field.hasMarkedText) return 4;
         return 0;
     }
 }
@@ -120,7 +125,11 @@ int main(void) {
 }
 - (void)selectInputMode:(NSString *)mode {self.mode=mode;}
 - (NSString *)bundleIdentifier {return @"org.asteriamac.ProbeClient";}
-- (NSRange)selectedRange {return NSMakeRange(0,0);}
+- (NSRange)selectedRange {return NSMakeRange(3,0);}
+- (NSAttributedString *)attributedSubstringFromRange:(NSRange)range {
+    ++contextReads;
+    return [[NSAttributedString alloc] initWithString:[@"非公開" substringWithRange:range]];
+}
 - (NSUInteger)length {return 0;}
 - (NSDictionary *)attributesForCharacterIndex:(NSUInteger)pos lineHeightRectangle:(NSRect *)line {
     if(line) *line=NSMakeRect(180,300,1,18);
@@ -224,6 +233,19 @@ int main() {
         type(); flip(25); flip(25); space(); pump(); enter();
         if(rankings.load()!=previous+1 || learns!=prior+1) return 21;
         NSLog(@"Privacy retained through toggles and cleared for the next composition");
+        prior=learns;
+        previous=rankings;
+        flip(23); flip(25);
+        type(); space(); enter();
+        event(kVK_ANSI_A,@"a"); flip(25); pump();
+        if(![client.marked isEqualToString:@"あ"]) return 22;
+        space(); pump(); enter();
+        if(learns!=prior || rankings.load()!=previous || contextReads.load()!=0) return 23;
+        type(); space(); pump(); enter();
+        if(rankings.load()!=previous+1 || learns!=prior+1 || contextReads.load()!=0) return 24;
+        type(); esc();
+        if(contextReads.load()!=1) return 25;
+        NSLog(@"Buffered private keys and next-query context isolation passed");
         NSLog(@"Controller probe complete");
         fflush(stdout);
         return 0;

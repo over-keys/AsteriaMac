@@ -71,13 +71,13 @@ string keyName(NSEvent *e) {
     return prefix+key;
 }
 NSRange replacement() {return NSMakeRange(NSNotFound,0);}
-void readContext(Session& s,id<IMKTextInput> client) {
+void readContext(Session& s,id<IMKTextInput> client,NSUInteger leftLimit) {
     s.left.clear();s.following.clear();
     if(enabled(@"Private") || !enabled(@"Context")) return;
     @try {
         const NSRange sel=[client selectedRange];
         if(sel.location==NSNotFound || sel.length==NSNotFound || sel.location>10000000) return;
-        const NSUInteger n=MIN(sel.location,96);
+        const NSUInteger n=MIN(sel.location,leftLimit);
         if(n){
             NSString *text=[[client attributedSubstringFromRange:NSMakeRange(sel.location-n,n)] string];
             if(text.length && CFStringIsSurrogateLowCharacter([text characterAtIndex:0])) text=[text substringFromIndex:1];
@@ -114,7 +114,8 @@ void addUserEntries(Results& results,const Text& reading) {
     std::shared_ptr<Output> _preview;
     NSMutableArray<NSEvent*> *_waiting;
     BOOL _requested, _direct, _privateOnce, _marked, _literal, _debouncing, _flushing;
-    NSUInteger _trimCommit;
+    NSUInteger _trimCommit, _privateKeyCount, _leftLimit;
+    BOOL _privateReplay;
     NSString *_status;
 }
 - (id)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient {
@@ -122,6 +123,7 @@ void addUserEntries(Results& results,const Text& reading) {
     if(self) {
         _state=std::make_unique<Session>(inputTables());
         _waiting=[NSMutableArray array];
+        _leftLimit=96;
         _panel=[AsteriaPanel new];
         __weak AsteriaController *weakSelf=self;
         _panel.onChoose=^(NSUInteger index) {
@@ -149,6 +151,7 @@ void addUserEntries(Results& results,const Text& reading) {
 - (void)resetSession {
     [self invalidateRequest];
     [_waiting removeAllObjects];
+    _privateKeyCount=0;
     [_panel orderOut:nil];
     _state->reset();
     _privateOnce=NO; _marked=NO; _literal=NO;
@@ -190,7 +193,13 @@ void addUserEntries(Results& results,const Text& reading) {
 // For events already consumed during asynchronous conversion, fold subsequent
 // deletes into that commit. Never erase text preceding the composition.
 - (void)replay:(NSArray<NSEvent*> *)events client:(id)sender {
+    // The privacy setting can change while Return and the first keys of
+    // the next composition are queued. Preserve the state at key-down.
+    const NSUInteger protectedCount=_privateKeyCount;
+    _privateKeyCount=0;
+    BOOL outer=_privateReplay;
     for(NSUInteger i=0;i<events.count;++i) {
+        _privateReplay=outer || i<protectedCount;
         NSEvent *e=events[i];
         if(!_requested && _state->converting() &&
            inputTables().command(keyName(e),true,enabled(@"Kotoeri"))=="Commit") {
@@ -204,6 +213,7 @@ void addUserEntries(Results& results,const Text& reading) {
         if(!handled && (e.keyCode==kVK_Return || e.keyCode==kVK_ANSI_KeypadEnter))
             [sender insertText:@"\n" replacementRange:replacement()];
     }
+    _privateReplay=outer;
 }
 - (void)commitComposition:(id)sender {
     if(!_state || _state->empty()) { [_panel orderOut:nil]; return; }
@@ -227,6 +237,9 @@ void addUserEntries(Results& results,const Text& reading) {
     }
     if(!_trimCommit && s.converting() && enabled(@"Learn") && enabled(@"AI") && !enabled(@"Private") && !_privateOnce && !_literal)
         backend().learn(s);
+    // Do not immediately read back private commits as the next query's
+    // preceding text. Rebuild the context window with public commits only.
+    _leftLimit=(_privateOnce || enabled(@"Private")) ? 0 : MIN(96,_leftLimit+value.length);
     [self resetSession];
     [sender insertText:value replacementRange:replacement()];
 }
@@ -377,7 +390,11 @@ void addUserEntries(Results& results,const Text& reading) {
         if((key=="ESC" || key=="Ctrl g" || key=="Backspace") && !_waiting.count) {
             [self invalidateRequest]; [self drawState]; return YES;
         }
-        if(printable || !cmd.empty()) { [_waiting addObject:e]; return YES; }
+        if(printable || !cmd.empty()) {
+            [_waiting addObject:e];
+            if(_privateReplay || enabled(@"Private")) _privateKeyCount=_waiting.count;
+            return YES;
+        }
         [self commitComposition:sender];return NO;
     }
     if(s.empty()) {
@@ -454,8 +471,8 @@ void addUserEntries(Results& results,const Text& reading) {
     }
     if(s.raw.size()>=512) [self commitComposition:sender];
     if(s.empty()) {
-        _privateOnce=enabled(@"Private");
-        readContext(s,sender);
+        _privateOnce=_privateReplay || enabled(@"Private");
+        if(!_privateOnce) readContext(s,sender,_leftLimit);
     }
     s.insert((char)[chars characterAtIndex:0],(uint64_t)(e.timestamp*1000));
     [self afterEdit];
@@ -491,6 +508,7 @@ void addUserEntries(Results& results,const Text& reading) {
             _privateOnce=YES;
             _state->left.clear();
             _state->following.clear();
+            if(enabled(@"Private")) _privateKeyCount=_waiting.count;
             if(enabled(@"Private") && !_literal) {
                 bool convert=_requested || _state->converting();
                 [self invalidateRequest];

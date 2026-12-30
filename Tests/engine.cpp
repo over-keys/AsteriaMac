@@ -11,13 +11,28 @@ int main(int argc,char** argv) {
     auto loading=std::chrono::steady_clock::now();
     Engine engine(argv[1],"",ai);
     std::atomic_bool cancel{false};
+    Query q{U"にほんご",U"",U"",{},ai,6};
+    if(ai) {
+        // Use the interactive path as soon as the independent dictionary is ready.
+        for(int i=0;i<300 && engine.status(false)==ASTERIA_ENGINE_STATUS_LOADING;++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if(engine.status(true)==ASTERIA_ENGINE_STATUS_LOADING) {
+            auto start=std::chrono::steady_clock::now();
+            auto early=engine.run(q,cancel);
+            if(early.rows.empty() || joined(early.rows.front())!=U"日本語") return 1;
+            std::cout<<"During warmup first="<<utf8(joined(early.rows.front()))
+                     <<" dictionary="<<early.fromDictionary<<" latency_ms="
+                     <<std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now()-start).count()<<std::endl;
+            if(!early.fromDictionary && engine.status(true)!=ASTERIA_ENGINE_STATUS_READY) return 1;
+        }
+    }
     for(int i=0;i<3000 && engine.status(ai)==ASTERIA_ENGINE_STATUS_LOADING;++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if(engine.status(ai)!=ASTERIA_ENGINE_STATUS_READY){std::cerr<<"loading failed\n"; return 1;}
     auto start=std::chrono::steady_clock::now();
     std::cout<<(ai?(engine.gpu()?"Metal":"CPU"):"dictionary")<<" ready_ms="
              <<std::chrono::duration_cast<std::chrono::milliseconds>(start-loading).count()<<std::endl;
-    Query q{U"にほんご",U"",U"",{},ai,6};
     auto out=engine.run(q,cancel,testTimeoutMs);
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start);
     auto valid=[ai](const Output& o) {

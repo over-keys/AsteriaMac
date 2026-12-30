@@ -67,6 +67,7 @@ inline Text joined(const Sentence& s) {
     for (const auto& part : s) out += part.value;
     return out;
 }
+void preferContextVariant(const Query& query,Results& rows);
 inline void append(vector<Text>& list, const Text& t) {
     if (!t.empty() && std::find(list.begin(),list.end(),t)==list.end()) list.push_back(t);
 }

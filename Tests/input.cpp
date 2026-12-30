@@ -69,6 +69,22 @@ int main(){
     s.select("SegmentFocusRight");s.format("DisplayAsFullKatakana");CHECK(s.display()==U"今日のハシ");
     s.convert({{{900,U"今日の箸"}}},true); CHECK(s.segments[0].reading==s.reading());
     s.convert({},false);CHECK(s.display()==s.reading());
+    const Results choices={{{2,U"今"},{4,U"回答"},{2,U"する"}},
+                           {{8,U"いま解凍する"}},{{2,U"今"},{6,U"解凍する"}}};
+    Query q{U"いまかいとうする",U"パンを冷凍した。",U"",{},true,6};
+    auto ranked=choices;
+    preferContextVariant(q,ranked);
+    CHECK(ranked.size()==3 && joined(ranked[0])==U"今解凍する" && ranked[0].size()==2);
+    CHECK(joined(ranked[1])==U"今回答する" && joined(ranked[2])==U"いま解凍する");
+    for(auto ctx:{U"",U"質問がある。",U"冷凍方法についての問い合わせ。",U"冷凍した。次は別の話。"}) {
+        ranked=choices; q.left=ctx; preferContextVariant(q,ranked);
+        CHECK(joined(ranked[0])==U"今回答する");
+    }
+    q.left=U"ZIPファイルを保存した。";
+    ranked=choices; ranked.pop_back(); preferContextVariant(q,ranked);
+    CHECK(ranked.size()==2 && joined(ranked[0])==U"今回答する");
+    ranked=choices; q.ai=false; preferContextVariant(q,ranked);
+    CHECK(joined(ranked[0])==U"今回答する");
     std::cout<<n<<" examples passed\n";
     std::mt19937 gen(42);
     std::vector<string> actions={"MoveCursorToBeginning","MoveCursorLeft","MoveCursorRight","MoveCursorToEnd","Backspace","Delete","Cancel"};
