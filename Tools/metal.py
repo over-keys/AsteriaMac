@@ -29,6 +29,12 @@ def patch(root, arch="arm64"):
         },''')
     # Keep g_dyn.active false. It selects the Windows function pointer table.
     c = lm / 'csrc/shim.c'
+    # ggml's workers synchronize repeatedly. Avoid oversubscribing small VMs.
+    edit(c, '#include <math.h>', '#include <math.h>\n#include <unistd.h>')
+    edit(c, '    uint32_t batch_cap = n_ctx < 256 ? n_ctx : 256;', """    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    if (cores > 0 && cores < n_threads)
+        n_threads = cores > 1 ? (int32_t)cores - 1 : 1;
+    uint32_t batch_cap = n_ctx < 256 ? n_ctx : 256;""")
     edit(c, '''        g_dyn.initialized_static = 1;
     }
     return 0;''', '''        g_dyn.initialized_static = 1;
@@ -54,9 +60,10 @@ def patch(root, arch="arm64"):
         edit(c, f'g_dyn.active ? g_dyn.{field}', f'g_dyn.has_gpu ? g_dyn.{field}')
     edit(c, '''    params.n_gpu_layers = 0;
     return llama_model_load_from_file(path, params);''', '''    params.n_gpu_layers = 0;
+    // Explicitly pass an empty device list on CPU-only hosts.
     ggml_backend_dev_t metal_devices[2] = {g_dyn.gpu_dev, NULL};
+    params.devices = metal_devices;
     if (g_dyn.has_gpu && !params.vocab_only) {
-        params.devices = metal_devices;
         params.n_gpu_layers = 999;
         params.load_mode = LLAMA_LOAD_MODE_NONE;
     }

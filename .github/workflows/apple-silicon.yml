@@ -7,6 +7,11 @@ on:
 
   workflow_dispatch:
     inputs:
+      runner:
+        description: Mac build host
+        type: choice
+        options: [macos-26, macos-15, macos-15-intel]
+        default: macos-15-intel
       dictionary_only:
         description: Build only the dictionary variant
         type: boolean
@@ -30,7 +35,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends msitools
       - name: Verify MSI digests and extract dictionary and GGUFs
         run: |
-          python3 Tools/assets.py AsteriaData
+          if [[ "${{ inputs.dictionary_only }}" == true ]]; then
+            python3 Tools/assets.py AsteriaData --dictionary-only
+          else
+            python3 Tools/assets.py AsteriaData
+          fi
           cp LICENSE docs/licenses.md AsteriaData/
           (cd AsteriaData && find . -type f -print0 | sort -z | xargs -0 sha256sum) > data.sha256
           mv data.sha256 AsteriaData/
@@ -42,9 +51,9 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-  cross:
+  package:
     needs: data
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -52,7 +61,8 @@ jobs:
           persist-credentials: false
       - name: Prepare Xcode and Rust for Apple Silicon
         run: |
-          test "$(uname -m)" = x86_64
+          uname -m
+          sysctl hw.logicalcpu hw.memsize
           xcodebuild -version
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -80,12 +90,21 @@ jobs:
             .build/target
           key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh') }}
       - name: Verify packaged Asteria models on the Intel host
+        if: runner.arch == 'X64'
         env:
           ASTERIA_BUILD_ARCH: x86_64
           ASTERIA_LM_DEVICE: cpu
-        run: bash Tools/build.sh
-      - name: Cross-compile and package the Apple Silicon IME
+          DICTIONARY_ONLY: ${{ inputs.dictionary_only }}
+        run: |
+          if [[ "$DICTIONARY_ONLY" == true ]]; then
+            bash Tools/build.sh --dictionary-only
+          else
+            bash Tools/build.sh
+          fi
+      - name: Build and package the Apple Silicon IME
         env:
+          # Check the real model on the VM CPU. Metal latency needs a physical Mac.
+          ASTERIA_LM_DEVICE: cpu
           DICTIONARY_ONLY: ${{ inputs.dictionary_only }}
         run: |
           if [[ "$DICTIONARY_ONLY" == true ]]; then

@@ -5,16 +5,28 @@ using namespace ast;
 int main(int argc,char** argv) {
     if(argc<3) return 2;
     bool ai=string(argv[2])=="--ai";
+    // Hosted VMs can take far longer than a physical Mac. Keep the IME's
+    // interactive budget separate from this offline model correctness test.
+    constexpr unsigned testTimeoutMs=300000;
+    auto loading=std::chrono::steady_clock::now();
     Engine engine(argv[1],"",ai);
     std::atomic_bool cancel{false};
-    for(int i=0;i<1200 && engine.status(ai)==ASTERIA_ENGINE_STATUS_LOADING;++i)
+    for(int i=0;i<3000 && engine.status(ai)==ASTERIA_ENGINE_STATUS_LOADING;++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if(engine.status(ai)!=ASTERIA_ENGINE_STATUS_READY){std::cerr<<"loading failed\n"; return 1;}
     auto start=std::chrono::steady_clock::now();
+    std::cout<<(ai?(engine.gpu()?"Metal":"CPU"):"dictionary")<<" ready_ms="
+             <<std::chrono::duration_cast<std::chrono::milliseconds>(start-loading).count()<<std::endl;
     Query q{U"にほんご",U"",U"",{},ai,6};
-    auto out=engine.run(q,cancel,30000);
+    auto out=engine.run(q,cancel,testTimeoutMs);
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start);
-    if(out.rows.empty() || (ai && !out.ranked)) {std::cerr<<"No valid result.\n"; return 1;}
+    auto valid=[ai](const Output& o) {
+        if(!o.rows.empty() && (!ai || (o.ranked && !o.fromDictionary))) return true;
+        std::cerr<<"No valid result. rows="<<o.rows.size()<<" ranked="<<o.ranked
+                 <<" dictionary_fallback="<<o.fromDictionary<<std::endl;
+        return false;
+    };
+    if(!valid(out)) return 1;
     bool found=false;
     for(auto& row:out.rows) if(joined(row)==U"日本語") found=true;
     std::cout<<(ai?(engine.gpu()?"Metal":"CPU"):"dictionary")<<" first="<<utf8(joined(out.rows[0]))
@@ -23,8 +35,8 @@ int main(int argc,char** argv) {
     if(ai) {
         for(auto& context:{U"冷凍のピザを買った。",U"メールで質問が届いた。"}) {
             q.reading=U"すぐにかいとうする"; q.left=context;
-            out=engine.run(q,cancel,30000);
-            if(!out.ranked || out.rows.empty()) return 1;
+            out=engine.run(q,cancel,testTimeoutMs);
+            if(!valid(out)) return 1;
             std::cout<<utf8(context)<<" → "<<utf8(joined(out.rows[0]))<<std::endl;
         }
     }

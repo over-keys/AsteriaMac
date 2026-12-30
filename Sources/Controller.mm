@@ -192,7 +192,7 @@ void addUserEntries(Results& results,const Text& reading) {
         _state->convert({},false);
         for(NSEvent *event in events) {
             if(![self handleEvent:event client:sender] && event.keyCode==kVK_Return)
-                [sender insertText:@"\\n" replacementRange:replacement()];
+                [sender insertText:@"\n" replacementRange:replacement()];
         }
         _flushing=NO;
         if(_state->empty()) return;

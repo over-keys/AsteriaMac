@@ -29,10 +29,11 @@ flags=(-arch "$arch" -std=c++17 -stdlib=libc++ -O2 -Wall -Wextra -Wno-deprecated
        -ISources -I.build/upstream/crates/asteria-engine-ffi/include -L"$contents/Frameworks" -lasteria_engine_ffi)
 clang++ "${flags[@]}" -fobjc-arc -fblocks Sources/*.mm Sources/*.cpp -framework Cocoa -framework InputMethodKit \
     -framework Carbon -framework CoreServices -framework QuartzCore -Wl,-rpath,@executable_path/../Frameworks -o "$bin"
-clang++ "${flags[@]}" Tests/engine.cpp Sources/Engine.cpp -Wl,-rpath,"$contents/Frameworks" -o .build/test-engine
+clang++ "${flags[@]}" Tests/engine.cpp Sources/Engine.cpp Sources/Input.cpp -Wl,-rpath,"$contents/Frameworks" -o .build/test-engine
 if [[ -n "${ASTERIA_PREPARED_DATA:-}" ]]; then
     mkdir "$res/Data"
     cp -R "$ASTERIA_PREPARED_DATA/." "$res/Data/"
+    rm -f "$res/Data/data.sha256"
     if [[ "$#" != 0 ]]; then rm -f "$res/Data/"*.gguf; fi
 else
     python3 Tools/assets.py "$res/Data" "$@"
