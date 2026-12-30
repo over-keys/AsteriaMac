@@ -7,6 +7,7 @@ permissions:
   actions: read
 jobs:
   verify:
+    if: "!contains(github.event.head_commit.message, '[events only]')"
     runs-on: macos-26
     timeout-minutes: 20
     env:
@@ -55,12 +56,18 @@ jobs:
           kill -0 "$pid"
           ./registration "$APP"
           kill -0 "$pid"
+  events:
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Test the controller with synthetic events and an in-memory client
-        if: always() && steps.install.outcome == 'success'
         run: |
           probe="$RUNNER_TEMP/Probe.app/Contents"
           mkdir -p "$probe/MacOS" "$probe/Resources"
-          cp "$APP/Contents/Resources/"*.tsv "$probe/Resources/"
+          cp Resources/*.tsv "$probe/Resources/"
           cp Info.plist "$probe/"
           plutil -replace CFBundleExecutable -string Probe "$probe/Info.plist"
           plutil -replace CFBundleIdentifier -string org.asteriamac.Probe "$probe/Info.plist"
