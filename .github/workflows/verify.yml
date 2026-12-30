@@ -46,15 +46,19 @@ jobs:
           for data in genmai-310M-q8_0.gguf tinyswallow-1.5b-q5_k_m.gguf zenz-v2.5-small-q8_0.gguf asteria_system.dict KotoriEnglish.tsv; do
             test -s "$APP/Contents/Resources/Data/$data"
           done
-      - name: Start the installed app and inspect input source registration without selecting a keyboard
+      - name: Start the installed app, verify registration and exercise a local NSTextView
+        timeout-minutes: 3
         run: |
           clang -fobjc-arc -Wno-deprecated-declarations Tests/Registration.m -framework Cocoa -framework Carbon -o registration
+          defaults write org.asteriamac.inputmethod.Asteria Kotoeri -bool true
           "$APP/Contents/MacOS/AsteriaMac" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           sleep 4
           kill -0 "$pid"
           ./registration "$APP"
+          kill -0 "$pid"
+          ./registration "$APP" --text-view
           kill -0 "$pid"
   events:
     runs-on: macos-15-intel
