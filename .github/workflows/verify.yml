@@ -1,0 +1,68 @@
+name: Verify the 0.1.0 installation on a clean Mac
+on:
+  push:
+    branches: [ci/verify-0.1.0]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      APP: /Library/Input Methods/AsteriaMac.app
+      PKG: AsteriaMac-0.1.0-arm64.pkg
+      ASTERIA_LM_DEVICE: cpu
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch exact main artifact and verify both checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          gh api repos/over-keys/AsteriaMac/actions/artifacts/18198635478/zip > artifact.zip
+          echo 'c7d8d91907682f09f5492dfc4a64ed46a66fbf6e8db1438cee79a73db83c5c6f  artifact.zip' | shasum -a 256 -c -
+          unzip -q artifact.zip
+          cat "$PKG.sha256"
+          shasum -a 256 -c "$PKG.sha256"
+      - name: Install the verified package on the disposable Actions runner
+        id: install
+        run: |
+          test ! -e "$APP"
+          sudo /usr/sbin/installer -pkg "$PKG" -target /
+          pkgutil --pkg-info org.asteriamac.pkg
+          test -d "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          plutil -lint "$APP/Contents/Info.plist"
+          for file in "$APP/Contents/MacOS/AsteriaMac" "$APP/Contents/Frameworks/libasteria_engine_ffi.dylib"; do
+            file "$file"
+            lipo "$file" -verify_arch arm64
+          done
+          "$APP/Contents/MacOS/AsteriaMac" --check
+          ls -lh "$APP/Contents/Resources/Data/"
+          for data in genmai-310M-q8_0.gguf tinyswallow-1.5b-q5_k_m.gguf zenz-v2.5-small-q8_0.gguf asteria_system.dict KotoriEnglish.tsv; do
+            test -s "$APP/Contents/Resources/Data/$data"
+          done
+      - name: Start the installed app and inspect input source registration without selecting a keyboard
+        run: |
+          clang -fobjc-arc -Wno-deprecated-declarations Tests/Registration.m -framework Cocoa -framework Carbon -o registration
+          "$APP/Contents/MacOS/AsteriaMac" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 4
+          kill -0 "$pid"
+          ./registration "$APP"
+          kill -0 "$pid"
+      - name: Test the controller with synthetic events and an in-memory client
+        if: always() && steps.install.outcome == 'success'
+        run: |
+          probe="$RUNNER_TEMP/Probe.app/Contents"
+          mkdir -p "$probe/MacOS" "$probe/Resources"
+          cp "$APP/Contents/Resources/"*.tsv "$probe/Resources/"
+          cp Info.plist "$probe/"
+          plutil -replace CFBundleExecutable -string Probe "$probe/Info.plist"
+          plutil -replace CFBundleIdentifier -string org.asteriamac.Probe "$probe/Info.plist"
+          clang++ -std=c++17 -fobjc-arc -fblocks -Wno-deprecated-declarations -ISources -ITests/Headers Tests/Events.mm Sources/Input.cpp Sources/Panel.mm -framework InputMethodKit -framework Cocoa -framework Carbon -framework QuartzCore -o "$probe/MacOS/Probe"
+          "$probe/MacOS/Probe"
