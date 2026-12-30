@@ -1,17 +1,28 @@
 // Only direct method calls, no keyboard monitoring, posting, or control of other apps.
+#import <Cocoa/Cocoa.h>
+#import <InputMethodKit/InputMethodKit.h>
+// A plain in-memory client cannot stand in for the system IPC proxy expected by
+// IMKInputController. Exercise Asteria's controller and real AppKit events with
+// only the IMK base class, client, and inference backend replaced here.
+@interface MemoryBase : NSObject
+@property(nonatomic, strong) id client;
+@end
+@implementation MemoryBase
+- (id)initWithServer:(IMKServer *)server delegate:(id)delegate client:(id)inputClient {
+    if ((self=[super init])) self.client=inputClient;
+    return self;
+}
+- (void)activateServer:(id)sender {}
+- (void)deactivateServer:(id)sender {}
+- (void)inputControllerWillClose {}
+- (void)setValue:(id)value forTag:(long)tag client:(id)sender {}
+@end
+#define IMKInputController MemoryBase
 #define main bundled_main
 #include "../Sources/Controller.mm"
 #undef main
+#undef IMKInputController
 #include <thread>
-#include <execinfo.h>
-#include <csignal>
-#include <unistd.h>
-static void report(int num) {
-    void *frames[60];
-    int count = backtrace(frames,60);
-    backtrace_symbols_fd(frames, count, STDERR_FILENO);
-    _exit(128+num);
-}
 #include <iostream>
 
 static int learns=0;
@@ -62,27 +73,19 @@ static void pump(void) {
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
 }
 int main() {
-    signal(SIGSEGV,report);
-    signal(SIGABRT,report);
-    signal(SIGBUS,report);
     @autoreleasepool {
         NSLog(@"Probe start");
         [NSApplication sharedApplication];
         [prefs() registerDefaults:@{@"AI":@YES,@"Learn":@YES,@"Effort":@6,@"Context":@NO,
             @"Smart":@YES,@"Live":@NO,@"Kotoeri":@NO,@"Private":@NO}];
-        NSLog(@"Probe create server");
-        IMKServer *server=[[IMKServer alloc] initWithName:@"org.asteriamac.Probe_Connection"
-               bundleIdentifier:NSBundle.mainBundle.bundleIdentifier];
-        NSLog(@"Probe create controller");
         ProbeClient *client=[ProbeClient new];
-        AsteriaController *ctl=[[AsteriaController alloc] initWithServer:server delegate:nil client:client];
+        AsteriaController *ctl=[[AsteriaController alloc] initWithServer:nil delegate:nil client:client];
         NSLog(@"Probe controller created");
-        if(!ctl || !server || !ctl.client) { NSLog(@"Controller init failed"); return 1; }
+        if(!ctl || !ctl.client) { NSLog(@"Controller init failed"); return 1; }
         auto event=[&](unsigned short code, NSString *text, NSEventModifierFlags f=0) {
             NSEvent *e=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f
                        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil characters:text
                        charactersIgnoringModifiers:text isARepeat:NO keyCode:code];
-            NSLog(@"Probe key %@",text);
             return [ctl handleEvent:e client:client];
         };
         auto type=[&] {
