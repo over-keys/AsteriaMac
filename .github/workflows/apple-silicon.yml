@@ -62,6 +62,7 @@ jobs:
       - name: Prepare Xcode and Rust for Apple Silicon
         run: |
           uname -m
+          sysctl hw.logicalcpu hw.memsize
           xcodebuild -version
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -102,6 +103,8 @@ jobs:
           fi
       - name: Build and package the Apple Silicon IME
         env:
+          # Check the real model on the VM CPU. Metal latency needs a physical Mac.
+          ASTERIA_LM_DEVICE: cpu
           DICTIONARY_ONLY: ${{ inputs.dictionary_only }}
         run: |
           if [[ "$DICTIONARY_ONLY" == true ]]; then
