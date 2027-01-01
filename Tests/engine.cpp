@@ -78,6 +78,21 @@ int main(int argc,char** argv) {
                 return 1;
             }
         }
+        // Sample upstream notation and proofing separately from the three
+        // hard context assertions. A proofreader may intentionally abstain.
+        q.left.clear();
+        for(Text input:{U"みっかまえ",U"だいろっかい",U"あしたの3じ"}) {
+            q.reading=input;
+            out=engine.run(q,cancel,testTimeoutMs);
+            if(!valid(out)) return 1;
+            std::cout<<"Notation "<<utf8(input)<<" -> "<<utf8(joined(out.rows.front()))<<std::endl;
+        }
+        vector<Correction> changes;
+        int rc=engine.proofread({},U"きのうはあめだった。",U"機能は雨だった。",changes);
+        std::cout<<"Proofread status="<<rc<<" suggestions="<<changes.size()<<std::endl;
+        if(rc!=ASTERIA_ENGINE_OK && rc!=ASTERIA_ENGINE_TIMEOUT) return 1;
+        for(const auto& change:changes)
+            std::cout<<"Proofread at="<<change.begin<<" length="<<change.length<<" -> "<<utf8(change.right)<<std::endl;
     }
     return 0;
 }

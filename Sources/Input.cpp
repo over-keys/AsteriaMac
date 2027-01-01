@@ -274,6 +274,21 @@ void Session::convert(const Results& rows,bool smart) {
         pos+=part.length;
     }
     for(const auto& row:rows) {
+        // A corrected spelling or a mixed Latin/kana reading can have more
+        // or fewer units than the preedit. An internal boundary at the old
+        // length must not turn a whole-sentence candidate into a prefix.
+        size_t span=0;
+        bool compatible=true;
+        for(const auto& part:row) {
+            if(!part.length || part.value.empty() || part.length>t.size()-span) {
+                compatible=false; break;
+            }
+            span+=part.length;
+        }
+        if(!compatible || span!=t.size()) {
+            if(segments.size()==1) append(segments.front().choices,joined(row));
+            continue;
+        }
         for(size_t i=0;i<segments.size();++i) {
             auto& s=segments[i];
             auto n=s.choices.size();

@@ -137,6 +137,14 @@ int main(){
     multi("i"); s.disableMultiType(); CHECK(!s.englishSpace() && s.display()==U"い");
     multi("i"); s.edit("Backspace"); CHECK(!s.multiType && s.empty());
     type("neko"); CHECK(s.display()==U"ねこ" && !s.multiType);
+    type("nihongo");
+    s.convert({{{4,U"日本語"}},{{4,U"日本"},{1,U"語学"}},{{3,U"日本画"}}},false);
+    s.select("ConvertNext"); CHECK(s.display()==U"日本語学");
+    s.select("ConvertNext"); CHECK(s.display()==U"日本画");
+    multi("kyouhagoogledes");
+    s.convert({{{4,U"今日は"},{3,U"Google"},{2,U"です"}},{{4,U"京は"},{5,U"グーグルです"}}},false);
+    CHECK(s.segments.size()==1 && s.display()==U"今日はGoogleです");
+    s.select("ConvertNext"); CHECK(s.display()==U"京はグーグルです");
     RecentPhrases history;
     history.remember(U"おせわになっております",U"お世話になっております");
     CHECK(history.lookup(U"お").size()==1 && history.lookup(U"お").front()==U"お世話になっております");

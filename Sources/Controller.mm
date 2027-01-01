@@ -48,14 +48,28 @@ std::shared_ptr<Engine> backend() {
     // the loading worker, so releasing the last owner must not block AppKit.
     static std::mutex lock;
     static std::shared_ptr<Engine> current;
+    static std::weak_ptr<Engine> warming[2];
     static bool loaded=false;
     std::lock_guard<std::mutex> guard(lock);
     bool wantAI=enabled(@"AI") && !enabled(@"Private");
     bool light=enabled(@"Light") && hasLight();
     if(!current || (wantAI && !loaded) || (!enabled(@"AI") && loaded) ||
        (wantAI && current->lightweight()!=light)) {
+        // A loading worker can't exit until its warmup finishes. Reuse it
+        // if the user switches back, so repeated clicks don't load N copies.
+        if(loaded && current && warming[current->lightweight()].expired() &&
+           current->status(true)==ASTERIA_ENGINE_STATUS_LOADING) {
+            auto old=current;
+            warming[old->lightweight()]=old;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+                for(int i=0;i<1500 && old->status(true)==ASTERIA_ENGINE_STATUS_LOADING;++i)
+                    [NSThread sleepForTimeInterval:0.20];
+            });
+        }
         string runtime=light ? NSBundle.mainBundle.privateFrameworksPath.fileSystemRepresentation : "";
-        current=std::shared_ptr<Engine>(new Engine(dataDirectory().fileSystemRepresentation,
+        auto running=wantAI ? warming[light].lock() : nullptr;
+        if(running) current=running;
+        else current=std::shared_ptr<Engine>(new Engine(dataDirectory().fileSystemRepresentation,
             [profile() stringByAppendingPathComponent:@"history.dat"].fileSystemRepresentation,
             wantAI,runtime),[](Engine *old){
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{ delete old; });
