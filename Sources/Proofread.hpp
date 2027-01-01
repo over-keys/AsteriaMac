@@ -60,7 +60,7 @@ static BOOL oneSentence(NSString *text) {
 }
 
 @interface AsteriaProofreader : NSObject
-- (BOOL)begin:(id)controller engine:(std::shared_ptr<ast::Engine>)engine;
+- (BOOL)begin:(IMKInputController *)controller engine:(std::shared_ptr<ast::Engine>)engine;
 - (void)cancel;
 - (BOOL)active;
 - (BOOL)ready;
@@ -68,7 +68,7 @@ static BOOL oneSentence(NSString *text) {
 @end
 
 @implementation AsteriaProofreader {
-    __weak id _controller;
+    __weak IMKInputController *_controller;
     id<IMKTextInput> _client;
     NSRange _range;
     NSString *_original;
@@ -138,7 +138,7 @@ static BOOL oneSentence(NSString *text) {
     if(_changes.empty()) [self message:@"変換の修正候補はありません"];
     else [self showChange];
 }
-- (BOOL)begin:(id)controller engine:(std::shared_ptr<ast::Engine>)engine {
+- (BOOL)begin:(IMKInputController *)controller engine:(std::shared_ptr<ast::Engine>)engine {
     [self cancel];
     if(!proof::allowed() || !engine) return NO;
     _controller=controller;
