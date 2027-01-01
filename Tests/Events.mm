@@ -377,8 +377,11 @@ int main() {
         esc(); type(); tab(); space(); enter(); pump();
         if(![client.committed isEqualToString:@"日本語"]) return 55;
         type(); tab(); event(kVK_Delete,@"\177");
-        if(![client.marked isEqualToString:@"にほん"]) return 58;
-        esc();
+        // Deleting "go" leaves "nihon". The pending n can still become
+        // na/ni/etc., and only resolves to ん once the reading is confirmed.
+        if(![client.marked isEqualToString:@"にほn"]) return 58;
+        enter();
+        if(![client.committed isEqualToString:@"にほん"]) return 59;
         type(); tab(); event(kVK_ANSI_A,@"a");
         if(![client.marked isEqualToString:@"にほんごあ"]) return 56;
         esc(); flip(25);
