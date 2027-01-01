@@ -521,6 +521,9 @@ void addUserEntries(Results& results,const Text& reading) {
         if(key=="ESC" || key=="Ctrl g" || key=="Space" || printable || key=="Backspace") {
             [self invalidateRequest]; [self drawState];
             if(key=="ESC" || key=="Ctrl g") return YES;
+            // The key arrived while Tab was pending, so its old command
+            // (e.g. ConvertNext or Cancel) belongs to the candidate list.
+            cmd=inputTables().command(key,false,koto);
         }
     }
     if(cmd=="ConvertWithoutHistory" && !s.empty() && !_waiting.count) {

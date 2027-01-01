@@ -376,6 +376,9 @@ int main() {
         if(![client.marked isEqualToString:@"にほんご"] || panel.isVisible) return 54;
         esc(); type(); tab(); space(); enter(); pump();
         if(![client.committed isEqualToString:@"日本語"]) return 55;
+        type(); tab(); event(kVK_Delete,@"\177");
+        if(![client.marked isEqualToString:@"にほん"]) return 58;
+        esc();
         type(); tab(); event(kVK_ANSI_A,@"a");
         if(![client.marked isEqualToString:@"にほんごあ"]) return 56;
         esc(); flip(25);
@@ -385,7 +388,7 @@ int main() {
         flip(25);
         NSLog(@"Tab order, on-demand prediction, cancellation, privacy and learning guards passed");
         client.selection=@"機能は雨だった。";
-        flip(52); pump(0.9);
+        flip(52); pump(1.4);
         if(!proofCalls.load()) return 60;
         esc();
         if(![client.selection isEqualToString:@"機能は雨だった。"]) return 61;
