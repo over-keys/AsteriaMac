@@ -1,8 +1,25 @@
 #include "Input.hpp"
+#include "Tab.hpp"
 #include <iostream>
 #include <random>
 using namespace ast;
 
+class TestLanguages final : public LanguageDetector {
+public:
+    vector<Piece> split(const string& raw,const Text&,bool) const override {
+        if(raw=="kyouhagoogledes") return {{6,false},{12,true},{15,false}};
+        if(raw=="iPhonewotsukau") return {{6,true},{14,false}};
+        if(raw=="think") return {{5,true}};
+        if(raw=="broken") return {{5,true},{2,false}};
+        return {};
+    }
+    bool japanese(const string& raw,const Text& left) const override {
+        return !left.empty() || raw.size()>=5;
+    }
+    bool spaceEndsWord(const string& raw,const Text& left) const override {
+        return left.empty() && (raw=="think" || raw=="i");
+    }
+};
 static unsigned n=0;
 #define CHECK(x) do { if (!(x)) {std::cerr<<__FILE__<<":"<<__LINE__<<" "<<#x<<std::endl;return 1;} ++n; } while(0)
 int main(){
@@ -85,6 +102,52 @@ int main(){
     CHECK(ranked.size()==2 && joined(ranked[0])==U"今回答する");
     ranked=choices; q.ai=false; preferContextVariant(q,ranked);
     CHECK(joined(ranked[0])==U"今回答する");
+    TestLanguages detector;
+    auto multi=[&](string keys,Text context=U"",bool letters=true) {
+        s.reset(); s.multiType=&detector; s.lettersFirst=letters; s.left=context;
+        for(char c:keys) s.insert(c,s.keys.size()*70);
+    };
+    multi("neko");
+    CHECK(s.display()==U"neko" && s.commitText()==U"neko" && s.reading()==U"ねこ");
+    CHECK(!s.englishSpace() && s.query(true,6).reading==U"ねこ");
+    s.insert('n',1000); s.edit("Backspace");
+    CHECK(s.display()==U"ねこ" && s.commitText()==U"ねこ");
+    multi("neko",U"",false); CHECK(s.display()==U"ねこ");
+    multi("i"); CHECK(s.englishSpace() && s.commitText()==U"i");
+    multi("i",U"今は"); CHECK(!s.englishSpace() && s.display()==U"い");
+    multi("think"); CHECK(s.display()==U"think" && s.englishSpace());
+    s.edit("MoveCursorLeft"); CHECK(!s.englishSpace() && s.caret()==4);
+    s.edit("Backspace"); CHECK(s.raw=="thik" && s.keys.size()==4 && s.cursor==3);
+    multi("kyouhagoogledes");
+    CHECK(s.display()==U"きょうはgoogleでs" && s.caret()==12);
+    CHECK(s.query(false,6).reading==s.display() && s.query(true,6).reading!=s.display());
+    CHECK(s.original(4,6)=="google" && s.original(10,2)=="des");
+    s.edit("MoveCursorLeft"); s.edit("MoveCursorLeft");
+    CHECK(s.cursor==12 && s.caret()==10);
+    s.edit("Backspace"); CHECK(s.raw=="kyouhagoogldes");
+    multi("iPhonewotsukau");
+    CHECK(s.display()==U"iPhoneをつかう" && s.query(true,6).reading==s.display());
+    s.convert({{{6,U"iPhone"},{4,U"を使う"}}},false);
+    CHECK(s.segments.size()==2 && s.display()==U"iPhoneを使う");
+    s.select("SegmentFocusRight"); s.format("DisplayAsHalfAlphanumeric");
+    CHECK(s.display()==U"iPhonewotsukau");
+    s.disableMultiType();
+    CHECK(!s.converting() && s.original(0,s.reading().size())=="iPhonewotsukau");
+    multi("broken"); CHECK(s.original(0,s.reading().size())=="broken");
+    multi("i"); s.disableMultiType(); CHECK(!s.englishSpace() && s.display()==U"い");
+    multi("i"); s.edit("Backspace"); CHECK(!s.multiType && s.empty());
+    type("neko"); CHECK(s.display()==U"ねこ" && !s.multiType);
+    RecentPhrases history;
+    history.remember(U"おせわになっております",U"お世話になっております");
+    CHECK(history.lookup(U"お").size()==1 && history.lookup(U"お").front()==U"お世話になっております");
+    CHECK(history.lookup(U"おせわになっております").empty() && history.lookup(U"に").empty());
+    Results answers={{{1,U"御"}},{{1,U"尾"}}};
+    auto listed=tabRows(answers,U"お","o",history.lookup(U"お"),{U"音"},false);
+    CHECK(listed.size()==5 && joined(listed.front())==U"御" && joined(listed[2])==U"お世話になっております");
+    listed=tabRows(answers,U"お","o",history.lookup(U"お"),{U"音"},true);
+    CHECK(joined(listed.front())==U"尾" && joined(listed.back())==U"御");
+    listed=tabRows({},U"12","12",{}, {U"12月"},false);
+    CHECK(listed.size()==2 && joined(listed.front())==U"12" && joined(listed.back())==U"１２");
     std::cout<<n<<" examples passed\n";
     std::mt19937 gen(42);
     std::vector<string> actions={"MoveCursorToBeginning","MoveCursorLeft","MoveCursorRight","MoveCursorToEnd","Backspace","Delete","Cancel"};

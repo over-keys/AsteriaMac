@@ -23,6 +23,7 @@ extern "C" {
 #define ASTERIA_ENGINE_FAILED 2      /* 読み込みに失敗した / 中で異常があった */
 #define ASTERIA_ENGINE_TIMEOUT 3     /* 時間の上限を超えた(採点は打ち切った) */
 #define ASTERIA_ENGINE_INVALID 4     /* 引数が不正(NULL、UTF-8 でない) */
+#define ASTERIA_ENGINE_NO_AI 5       /* 文の自然さを比べる AI がない PC(find_miswritten だけが返す) */
 
 /* 状態 */
 #define ASTERIA_ENGINE_STATUS_LOADING 0
@@ -42,6 +43,7 @@ extern "C" {
 
 typedef struct AsteriaEngine AsteriaEngine;
 typedef struct AsteriaEngineResult AsteriaEngineResult;
+typedef struct AsteriaEngineMiswritten AsteriaEngineMiswritten;
 
 /* 打ったキー 1 つ。key はキーが生んだ文字(ローマ字の 1 文字など)、time_ms は時刻(起点は任意)。 */
 typedef struct AsteriaEngineKey {
@@ -103,6 +105,23 @@ const char* asteria_engine_result_segment_surface(const AsteriaEngineResult* res
                                                   size_t j);
 void asteria_engine_result_free(AsteriaEngineResult* result);
 
+/* 書き終えた文 text(読み reading)の、変換の間違い(「機能は雨だった」の「機能」)を探す(docs/adr/0111)。left は前の文
+ * (NULL 可)。走っている変換は止めず、終わるのを待つ。変換(asteria_engine_choose)が来たら譲って
+ * ASTERIA_ENGINE_TIMEOUT を返すので、もう一度頼めばよい。ASTERIA_ENGINE_NO_AI は、何度頼んでも同じ。
+ * 成功したら *out に結果を置く(間違いがなくても置く。asteria_engine_miswritten_free で解放する)。
+ * 後から足した関数なので、呼ぶ側は無くても動くようにする(版は上げない)。miswritten_ で始まる関数も同じ。 */
+int asteria_engine_find_miswritten(AsteriaEngine* engine, const char* left, const char* reading,
+                                   const char* text, uint32_t timeout_ms,
+                                   AsteriaEngineMiswritten** out);
+
+/* 結果を読む。i は間違いの番号(前から順)。begin と length は text の中の場所(Unicode のコードポイント数)、right は正しい形。
+ * 範囲の外は 0 / NULL。返す文字列は結果を解放するまで使える。 */
+size_t asteria_engine_miswritten_count(const AsteriaEngineMiswritten* found);
+uint32_t asteria_engine_miswritten_begin(const AsteriaEngineMiswritten* found, size_t i);
+uint32_t asteria_engine_miswritten_length(const AsteriaEngineMiswritten* found, size_t i);
+const char* asteria_engine_miswritten_right(const AsteriaEngineMiswritten* found, size_t i);
+void asteria_engine_miswritten_free(AsteriaEngineMiswritten* found);
+
 /* 確定した結果を学習へ渡す(待たない)。reading は文全体の読み。 */
 int asteria_engine_learn(AsteriaEngine* engine, const char* reading, const char* left,
                          const AsteriaEngineLearnSegment* segments, size_t segment_count);
@@ -115,6 +134,29 @@ void asteria_engine_cancel(AsteriaEngine* engine);
 void asteria_engine_set_effort(AsteriaEngine* engine, int level);
 /* 思考時間の目盛り(1〜8)。考える量と AI が作る文の本数の両方を決める。古い DLL にはない。 */
 void asteria_engine_set_think_preset(AsteriaEngine* engine, int preset);
+/* 入力がないときに GPU のモデルを外すまでの秒数(0 以下 = 外さない[既定]、1 以上 = その秒数で解放)。
+ * open の前に engine = NULL で呼ぶと起動時の読み込みも省く。開いた engine に渡すと実行中に切り替わる。古い DLL にはない。 */
+void asteria_engine_set_idle_unload(AsteriaEngine* engine, int seconds);
+
+/* 切り替えなし入力(docs/adr/0115)。打ったキーを、日本語の所と英語の所に分ける。変換のエンジンとは別に開き、
+ * どのスレッドから呼んでもよい。古い DLL にはない。 */
+typedef struct AsteriaSwitchless AsteriaSwitchless;
+/* 開く(読み込みが終わるまで返らない。0.2 秒ほど)。data_dir は mitsume/english.dat と KotoriEnglish.tsv の置き場。 */
+AsteriaSwitchless* asteria_switchless_open(const char* dict_path, const char* data_dir);
+/* 分ける。left はカーソルの前の文字、finished は打ち終わったか(0 なら打ちかけの語も考える)。ends[i] に i 番目の所の
+ * 終わり(キーの数)、english[i] に英語なら 1 を入れて、所の数を返す。英語の所がないか、capacity より多ければ 0。 */
+size_t asteria_switchless_split(const AsteriaSwitchless* self, const char* keys, const char* left,
+                                int finished, uint32_t* ends, uint8_t* english, size_t capacity);
+/* 英語の所がない keys を、もう日本語と決めてよいなら 1(英字のまま打ち始める設定。docs/adr/0120)。
+ * 後から足した関数なので、呼ぶ側は無くても動くようにする。 */
+int asteria_switchless_is_japanese(const AsteriaSwitchless* self, const char* keys,
+                                   const char* left);
+/* Space を、変換ではなく英単語の区切りとみなすなら 1。 */
+int asteria_switchless_space_ends_word(const AsteriaSwitchless* self, const char* keys,
+                                       const char* left);
+/* カーソルのある所が、コードやコマンドを書く所なら 1。left は、分からなければ NULL。 */
+int asteria_switchless_is_code(const char* exe, const char* title, const char* left);
+void asteria_switchless_close(AsteriaSwitchless* self);
 
 /* 閉じる(走っている採点は打ち切る)。NULL は何もしない。 */
 void asteria_engine_close(AsteriaEngine* engine);

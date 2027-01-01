@@ -58,16 +58,31 @@ def patch(root, arch="arm64"):
         edit(c, f'return g_dyn.active && g_dyn.{field};', f'return g_dyn.{field};')
     for field in ['gpu_vram','gpu_name']:
         edit(c, f'g_dyn.active ? g_dyn.{field}', f'g_dyn.has_gpu ? g_dyn.{field}')
-    edit(c, '''    params.n_gpu_layers = 0;
-    return llama_model_load_from_file(path, params);''', '''    params.n_gpu_layers = 0;
-    // Explicitly pass an empty device list on CPU-only hosts.
-    ggml_backend_dev_t metal_devices[2] = {g_dyn.gpu_dev, NULL};
-    params.devices = metal_devices;
-    if (g_dyn.has_gpu && !params.vocab_only) {
-        params.n_gpu_layers = 999;
-        params.load_mode = LLAMA_LOAD_MODE_NONE;
+    edit(c, '        model = llama_model_load_from_file(path, params);', '''        // Select the static backend inside upstream's lifecycle mutex.
+        ggml_backend_dev_t metal_devices[2] = {g_dyn.gpu_dev, NULL};
+        params.devices = metal_devices;
+        if (g_dyn.has_gpu && !params.vocab_only) {
+            params.n_gpu_layers = 999;
+            params.load_mode = LLAMA_LOAD_MODE_NONE;
+        }
+        model = llama_model_load_from_file(path, params);''')
+    # The upstream AVX2 check is for the packaged Windows DLL. Our dylib
+    # is built from source for the baseline Apple Silicon instruction set.
+    light = root/'crates/asteria-engine/src/mitsume.rs'
+    edit(light, 'runtime_dir.join("mitsume_ggml.dll")', 'runtime_dir.join("libmitsume_ggml.dylib")')
+    edit(light, '''    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }''', '''    #[cfg(not(target_arch = "x86_64"))]
+    {
+        cfg!(all(target_os = "macos", target_arch = "aarch64"))
+    }''')
+    # A missing light model must never silently launch the full models.
+    edit(root/'crates/asteria-engine-ffi/src/lib.rs', '    let engine = match model_dir {',
+         '''    if !gpu && model_dir.is_some() && cpu_mitsume.is_none() {
+        anyhow::bail!("Mitsume is unavailable");
     }
-    return llama_model_load_from_file(path, params);''')
+    let engine = match model_dir {''')
     with (root/'crates/asteria-engine-ffi/src/lib.rs').open('a', encoding='utf-8') as out:
         out.write('''
 #[no_mangle]
@@ -75,6 +90,8 @@ pub extern "C" fn asteria_mac_has_gpu() -> c_int {
     c_int::from(asteria_lm::RuntimeBackendInfo::current().has_gpu)
 }
 ''')
+
+        out.write(Path(__file__).with_name('MacPrediction.rs').read_text(encoding='utf-8'))
 
 if __name__ == '__main__':
     patch(Path(sys.argv[1]), sys.argv[2] if len(sys.argv)>2 else "arm64")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the released 5.18.2 data, never run Windows executables."""
+"""Copy the released 5.22.0 data, never run Windows executables."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -10,13 +10,16 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT/'.build'/'downloads'
-BASE = 'https://github.com/aruiki/asteria-downloads/releases/download/v5.18.2/'
+BASE = 'https://github.com/aruiki/asteria-downloads/releases/download/v5.22.0/'
 PACKAGES = {
-    'Asteria64.msi': (101945344, 'cca009302700eebe5d67f4cf122f71cfac0bdef555d67bbde53e8432410b11f3'),
+    'Asteria64.msi': (102023168, '6c51af2bf9283fe879d3da8c5f49b1449e477d6dd46590db862e4f8adc9a2085'),
     'AsteriaModels64.msi': (1559044096, '7f48aa9697d5b7627690251ad645c7a0d162a32af9d33f55da7007e31607ab22'),
+    'AsteriaMitsume64.msi': (452304896, 'be16a7f898ad8dd2700c2fd411e45f8a41ac3eb5b223fb76a8267e2d5336eb44'),
 }
 MODELS = ('zenz-v2.5-small-q8_0.gguf','genmai-310M-q8_0.gguf','tinyswallow-1.5b-q5_k_m.gguf')
 FILES = ('asteria_system.dict','KotoriEnglish.tsv','NOTICE-zenz.txt','NOTICE-tinyswallow.txt')
+MITSUME = ('config.json','vocab.json','model.safetensors','english.dat','lexicon.dict',
+           'LICENSE','README.md','NOTICE-mitsume.txt')
 
 def valid(path, name):
     size, expected = PACKAGES[name]
@@ -74,14 +77,16 @@ def copy_files(folder, out, required):
         raise ValueError('データ不足 '+str(sorted(missing)))
 
 def stage(out, dictionary_only):
-    out.mkdir(parents=True,exist_ok=True)
-    for name,required in zip(PACKAGES,(FILES,MODELS)):
-        if dictionary_only and required is MODELS:
-            break
+    plan = [('Asteria64.msi', out, FILES)]
+    if not dictionary_only:
+        plan.extend([('AsteriaModels64.msi', out, MODELS),
+                     ('AsteriaMitsume64.msi', out/'mitsume', MITSUME)])
+    for name,dest,required in plan:
+        dest.mkdir(parents=True,exist_ok=True)
         msi = fetch(name)
         with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             subprocess.run(['msiextract','-C',tmp,str(msi)],stdout=subprocess.DEVNULL,check=True)
-            copy_files(Path(tmp).resolve(),out,required)
+            copy_files(Path(tmp).resolve(),dest,required)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()

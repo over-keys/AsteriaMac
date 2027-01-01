@@ -110,11 +110,80 @@ void Session::revert() {
 }
 void Session::reset() {
     revert(); raw.clear(); keys.clear(); cursor=0; left.clear(); following.clear();
+    disableMultiType();
+}
+void Session::disableMultiType() {
+    // The segment boundaries were measured against the mixed reading and
+    // cannot be reused for the plain romaji reading after a mode switch.
+    if(multiType && converting()) revert();
+    multiType=nullptr;
+    japaneseSeen=lettersShown=mixed=false;
+    preeditUnits.clear(); finishedUnits.clear();
+}
+void Session::updateLanguages() {
+    if(!multiType) return;
+    if(raw.empty()) { disableMultiType(); return; }
+    auto typing=multiType->split(raw,left,false);
+    auto finished=multiType->split(raw,left,true);
+    auto unitsFor=[&](const vector<LanguageDetector::Piece>& parts,bool finish) {
+        vector<Tables::Unit> result;
+        size_t start=0;
+        for(auto piece:parts) {
+            if(piece.end<=start || piece.end>raw.size()) return tables.parse(raw,finish);
+            if(piece.english) {
+                for(size_t i=start;i<piece.end;++i)
+                    result.push_back({i,i+1,Text(1,static_cast<unsigned char>(raw[i]))});
+            } else {
+                // A language boundary also finishes a preceding lone n.
+                auto span=tables.parse(raw.substr(start,piece.end-start),finish || piece.end<raw.size());
+                for(auto& u:span) result.push_back({start+u.begin,start+u.end,std::move(u.text)});
+            }
+            start=piece.end;
+        }
+        if(start!=raw.size()) return tables.parse(raw,finish);
+        return result;
+    };
+    // Empty split means no English span. Keep short ambiguous prefixes in
+    // Latin until Japanese is established, including after a Backspace.
+    if(typing.empty()) {
+        if(!lettersFirst || japaneseSeen || multiType->japanese(raw,left)) japaneseSeen=true;
+        else typing.push_back({raw.size(),true});
+    } else if(std::any_of(typing.begin(),typing.end(),[](auto p){return !p.english;})) {
+        japaneseSeen=true;
+    }
+    lettersShown=typing.size()==1 && typing.front().english && typing.front().end==raw.size();
+    mixed=finished.size()>1;
+    preeditUnits=unitsFor(typing,false);
+    finishedUnits=unitsFor(finished,true);
+}
+vector<Tables::Unit> Session::units(bool finish) const {
+    if(!multiType) return tables.parse(raw,finish);
+    return finish?finishedUnits:preeditUnits;
+}
+bool Session::englishSpace() const {
+    return multiType && !converting() && !empty() && cursor==raw.size() &&
+           multiType->spaceEndsWord(raw,left);
+}
+Text Session::commitText() const {
+    // Return confirms ambiguous Latin text as displayed. Space can still
+    // resolve a Japanese reading for the very same keys.
+    return multiType && lettersShown && !converting()?unicode(raw):reading();
+}
+Query Session::query(bool ai,int preset) const {
+    Query q{reading(),left,following,keys,ai,preset};
+    if(multiType && ai && mixed && raw.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ")==string::npos) {
+        // For lowercase mixed input the upstream AI uses the raw keystrokes
+        // and normal kana reading to distinguish a word from a typing error.
+        q.reading.clear();
+        for(const auto& u:tables.parse(raw,true)) q.reading+=u.text;
+    }
+    return q;
 }
 bool Session::insert(char c,uint64_t ms) {
     if(converting() || c<32 || c>126 || raw.size()>=512) return false;
     raw.insert(cursor,1,c);
     keys.insert(keys.begin()+cursor,{c,ms}); ++cursor;
+    updateLanguages();
     return true;
 }
 void Session::edit(const string& cmd) {
@@ -122,9 +191,8 @@ void Session::edit(const string& cmd) {
     if(cmd=="Cancel") { reset(); return; }
     if(cmd=="MoveCursorToBeginning") { cursor=0; return; }
     if(cmd=="MoveCursorToEnd") { cursor=raw.size(); return; }
-    auto units=tables.parse(raw,false);
     size_t prev=0,next=raw.size();
-    for(auto& u : units) {
+    for(auto& u : units(false)) {
         if(u.begin<cursor) prev=u.begin;
         if(u.end>cursor) { next=u.end; break; }
     }
@@ -133,11 +201,12 @@ void Session::edit(const string& cmd) {
     if(cmd=="Backspace" || cmd=="Delete") {
         size_t a=cmd=="Backspace" ? prev:cursor, b=cmd=="Backspace" ? cursor:next;
         raw.erase(a,b-a); keys.erase(keys.begin()+a,keys.begin()+b); cursor=a;
+        updateLanguages();
     }
 }
 Text Session::reading(bool finish) const {
     Text text;
-    for(auto& u : tables.parse(raw,finish)) text+=u.text;
+    for(auto& u : units(finish)) text+=u.text;
     return text;
 }
 Text Session::display() const {
@@ -151,14 +220,14 @@ size_t Session::caret() const {
     if (converting()) {
         for(size_t i=0;i<focus;++i) n+=segments[i].value().size();
     } else {
-        for(auto& u:tables.parse(raw,false)) if(u.end<=cursor) n+=u.text.size();
+        for(auto& u:units(false)) if(u.end<=cursor) n+=u.text.size();
     }
     return n;
 }
 string Session::original(size_t start,size_t length) const {
     size_t pos=0;
     string result;
-    for(auto& u:tables.parse(raw,true)) {
+    for(auto& u:units(true)) {
         if(pos>=start && pos<start+length) result+=raw.substr(u.begin,u.end-u.begin);
         pos+=u.text.size();
     }
@@ -263,7 +332,7 @@ void Session::resize(int delta) {
     if((delta<0 && b<=a+1) || (delta>0 && b>=text.size())) return;
     // Do not split a romaji syllable, e.g. kyo or sha.
     size_t pos=0,prev=a,next=text.size();
-    for(auto& u:tables.parse(raw,true)) {
+    for(auto& u:units(true)) {
         pos+=u.text.size();
         if(pos<b && pos>a) prev=pos;
         if(pos>b) {next=pos; break;}

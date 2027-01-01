@@ -4,6 +4,7 @@ import plistlib
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'Tools'))
@@ -11,6 +12,56 @@ import assets
 import metal
 
 class Packaging(unittest.TestCase):
+    def test_mitsume_layout(self):
+        # The base package and Mitsume may both provide english.dat.
+        # The complete model must never create mitsume/mitsume, overwrite
+        # the app's LICENSE, or ship Windows binaries.
+        packages={
+            'Asteria64.msi':assets.FILES+('english.dat','engine.dll'),
+            'AsteriaModels64.msi':assets.MODELS,
+            'AsteriaMitsume64.msi':assets.MITSUME+('mitsume_ggml.dll',),
+        }
+        def extract(args,**kwargs):
+            name=args[-1]
+            dest=Path(args[2])/'Asteria'
+            if name=='AsteriaMitsume64.msi':
+                dest=dest/'mitsume'
+            dest.mkdir(parents=True)
+            for f in packages[name]:
+                (dest/f).write_bytes(b'GGUF'+name.encode())
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(assets,'CACHE',Path(tmp)), \
+             patch.object(assets,'fetch',side_effect=lambda name:name) as fetch, \
+             patch.object(assets.subprocess,'run',side_effect=extract):
+            dest=Path(tmp)/'full'
+            assets.stage(dest,False)
+            self.assertEqual({p.name for p in (dest/'mitsume').iterdir()},set(assets.MITSUME))
+            self.assertEqual((dest/'mitsume/english.dat').read_bytes(),b'GGUFAsteriaMitsume64.msi')
+            self.assertFalse((dest/'LICENSE').exists())
+            self.assertFalse(list(dest.rglob('*.dll')))
+            fetch.reset_mock()
+            dest=Path(tmp)/'dictionary'
+            assets.stage(dest,True)
+            fetch.assert_called_once_with('Asteria64.msi')
+            self.assertEqual({p.name for p in (dest/'mitsume').iterdir()},{'english.dat'})
+            self.assertFalse(list(dest.rglob('*.gguf')))
+
+    def test_incomplete_mitsume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/'in'
+            dst=Path(tmp)/'out'
+            src.mkdir()
+            dst.mkdir()
+            for name in assets.MITSUME:
+                (src/name).write_bytes(b'contents')
+            (src/'model.safetensors').write_bytes(b'')
+            with self.assertRaises(ValueError):
+                assets.copy_files(src,dst,assets.MITSUME)
+            (src/'model.safetensors').write_bytes(b'model')
+            (src/'NOTICE-mitsume.txt').unlink()
+            with self.assertRaises(ValueError):
+                assets.copy_files(src,dst,assets.MITSUME)
+
     def test_data_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             src=Path(tmp)/'in'

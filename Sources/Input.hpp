@@ -88,6 +88,15 @@ struct Segment {
     vector<Text> choices;
     const Text& value() const { return choices.at(index); }
 };
+// The production detector uses Asteria's switchless dictionary. The input
+// core can also be built and tested without loading the Rust runtime.
+struct LanguageDetector {
+    struct Piece { size_t end; bool english; };
+    virtual ~LanguageDetector()=default;
+    virtual vector<Piece> split(const string&,const Text&,bool finished) const=0;
+    virtual bool japanese(const string&,const Text&) const=0;
+    virtual bool spaceEndsWord(const string&,const Text&) const=0;
+};
 struct Session {
     const Tables& tables;
     explicit Session(const Tables& t) : tables(t) {}
@@ -96,6 +105,9 @@ struct Session {
     size_t cursor = 0, focus = 0;
     vector<Segment> segments;
     Text left, following;
+    // Set before the first key. The detector must outlive the composition.
+    const LanguageDetector* multiType=nullptr;
+    bool lettersFirst=true;
     bool walking = false;
     vector<std::pair<size_t,size_t>> walk;
     size_t walkIndex = 0;
@@ -107,7 +119,10 @@ struct Session {
     Text display() const;
     size_t caret() const;
     string original(size_t start, size_t length) const;
-    Query query(bool ai, int preset) const { return {reading(),left,following,keys,ai,preset}; }
+    Query query(bool ai, int preset) const;
+    Text commitText() const;
+    bool englishSpace() const;
+    void disableMultiType();
     void reset();
     void revert();
     void convert(const Results& rows, bool smart);
@@ -117,5 +132,10 @@ struct Session {
     void resize(int delta);
     void enrich(const Results& rows, size_t which);
     void addForms(size_t which);
+private:
+    bool japaneseSeen=false, lettersShown=false, mixed=false;
+    vector<Tables::Unit> preeditUnits, finishedUnits;
+    void updateLanguages();
+    vector<Tables::Unit> units(bool finish) const;
 };
 } // namespace ast

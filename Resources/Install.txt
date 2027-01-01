@@ -1,4 +1,4 @@
-Asteria Mac 0.1.1   Apple Silicon 用
+Asteria Mac 0.2.0   Apple Silicon 用
 
 インストーラは Developer ID 未署名・未公証の開発版です。
 1. pkg を開き、インストールしたらログアウトして再度ログインします。

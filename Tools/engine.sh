@@ -10,8 +10,8 @@ case "$arch" in
     *) exit 2 ;;
 esac
 mkdir -p .build
-src=$PWD/.build/upstream
-rev=6eab2a5af38650eb01218c4951f86ec16a8d07b7
+src=$PWD/.build/upstream-v5.22.0
+rev=4c88c8d55c34265ad50f03f42a309d74acd5ca9a
 if [[ ! -d "$src/.git" ]]; then
     git init -q "$src"
     git -C "$src" config core.autocrlf false
@@ -24,7 +24,7 @@ git -C "$src" checkout -q --detach "$rev"
 [[ "$(git -C "$src" rev-parse HEAD)" == "$rev" ]]
 git -C "$src" submodule update --init --depth 1 third_party/llama.cpp
 [[ "$(git -C "$src/third_party/llama.cpp" rev-parse HEAD)" == 7fe450e19305b828c199d602c23a8337aaa1f03b ]]
-git -C "$src" restore --source="$rev" -- crates/asteria-lm/{build.rs,csrc/shim.c} crates/asteria-engine-ffi/src/lib.rs
+git -C "$src" restore --source="$rev" -- crates/asteria-lm/{build.rs,csrc/shim.c} crates/asteria-engine-ffi/src/lib.rs crates/asteria-engine/src/mitsume.rs
 python3 Tools/metal.py "$src" "$arch"
 python3 - "$src" <<'PY_CHECK'
 import sys

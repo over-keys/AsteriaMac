@@ -4,6 +4,21 @@ Apple Silicon 用、非公式移植版
 入力メニューの「キー操作」で「Asteria 標準」か「ことえり風」を選べます。
 初期設定ではスペースで変換し、Return で確定します。ライブ変換はオフです。
 
+入力中の表示と変換
+  手を止めると Space で変換される文を1行で表示します。
+  「入力中に変換候補を表示」をオフにすると非表示になります。
+  Tab で別の候補、同じ入力欄で最近確定した文、辞書の候補を表示します。
+  プライベート入力では Tab も辞書変換のみです。
+  MultiType は日英を自動判別し、英単語の末尾の Space は半角空白にします。
+  AI モデルは高精度（Metal を優先）と軽量（Mitsume、CPU）から選べます。
+  高精度では5分間入力がないときに GPU メモリを解放できます。
+
+校正
+  高精度モデルが使えるときは、1文を選んで入力メニューの
+  「選択した文の変換を校正」で同音語の誤変換を調べます（最長256 UTF-16単位）。
+  Space で採用、Return で見送り、最後の候補まで進むと反映します。
+  途中で Esc を押すと、採用した修正も含めて取り消します。
+
 共通の操作
   Space                     変換、次候補
   Shift + Space             変換中は前候補。未入力時は半角空白
@@ -46,6 +61,6 @@ Apple Silicon 用、非公式移植版
   学習ファイルと辞書の保存先
   ~/Library/Application Support/AsteriaMac/
 
-本家 Asteria Japanese IME 5.18.2 © 2026 aruiki, stemstudio.jp
+本家 Asteria Japanese IME 5.22.0 © 2026 aruiki, stemstudio.jp
 https://github.com/aruiki/Asteria-Japanese-IME
 AGPL-3.0-only。ライセンスと第三者表示はアプリの Resources と Data に収録。

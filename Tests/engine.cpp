@@ -4,12 +4,16 @@
 using namespace ast;
 int main(int argc,char** argv) {
     if(argc<3) return 2;
-    bool ai=string(argv[2])=="--ai";
+    bool light=string(argv[2])=="--light";
+    bool ai=light || string(argv[2])=="--ai";
+    const char *runtime=std::getenv("ASTERIA_TEST_FRAMEWORKS");
+    if(light && (!runtime || !*runtime)) return 2;
     // Hosted VMs can take far longer than a physical Mac. Keep the IME's
     // interactive budget separate from this offline model correctness test.
     constexpr unsigned testTimeoutMs=300000;
     auto loading=std::chrono::steady_clock::now();
-    Engine engine(argv[1],"",ai);
+    Engine engine(argv[1],"",ai,light?runtime:"");
+    if(light!=engine.lightweight()) return 2;
     std::atomic_bool cancel{false};
     Query q{U"にほんご",U"",U"",{},ai,6};
     if(ai) {
@@ -31,7 +35,7 @@ int main(int argc,char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if(engine.status(ai)!=ASTERIA_ENGINE_STATUS_READY){std::cerr<<"loading failed\n"; return 1;}
     auto start=std::chrono::steady_clock::now();
-    std::cout<<(ai?(engine.gpu()?"Metal":"CPU"):"dictionary")<<" ready_ms="
+    std::cout<<(ai?(light?"Mitsume":engine.gpu()?"Metal":"CPU"):"dictionary")<<" ready_ms="
              <<std::chrono::duration_cast<std::chrono::milliseconds>(start-loading).count()<<std::endl;
     auto out=engine.run(q,cancel,testTimeoutMs);
     auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start);
@@ -44,9 +48,20 @@ int main(int argc,char** argv) {
     if(!valid(out)) return 1;
     bool found=false;
     for(auto& row:out.rows) if(joined(row)==U"日本語") found=true;
-    std::cout<<(ai?(engine.gpu()?"Metal":"CPU"):"dictionary")<<" first="<<utf8(joined(out.rows[0]))
+    std::cout<<(ai?(light?"Mitsume":engine.gpu()?"Metal":"CPU"):"dictionary")<<" first="<<utf8(joined(out.rows[0]))
              <<" n="<<out.rows.size()<<" latency_ms="<<ms.count()<<std::endl;
-    if(!found) return 1;
+    if(!found || joined(out.rows[0])!=U"日本語") return 1;
+    if(!ai) {
+        auto list=engine.predict(U"にほん");
+        if(list.empty()) return 1;
+        std::cout<<"Tab dictionary completions="<<list.size()<<std::endl;
+    }
+    if(light) {
+        vector<Correction> corrections;
+        if(engine.gpu() || engine.proofread({},U"にほんご",U"日本語",corrections)!=ASTERIA_ENGINE_NO_AI) return 1;
+        std::cout<<"Native Mitsume CPU conversion passed"<<std::endl;
+        return 0;
+    }
     if(ai) {
         for(auto& [context,expected]:vector<std::pair<Text,Text>>{
                 {U"冷凍のピザを買った。",U"解凍"},

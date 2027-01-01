@@ -13,6 +13,17 @@ static int state=ASTERIA_ENGINE_STATUS_READY;
 extern "C" {
 uint32_t asteria_engine_abi_version(){return ASTERIA_ENGINE_ABI_VERSION;}
 int asteria_mac_has_gpu(){return 1;}
+AsteriaEngineResult* asteria_mac_predict(const char*,const char*) { return nullptr; }
+const char* asteria_engine_result_surface(const AsteriaEngineResult*,size_t) { return nullptr; }
+void asteria_engine_set_idle_unload(AsteriaEngine*,int) {}
+int asteria_engine_find_miswritten(AsteriaEngine*,const char*,const char*,const char*,uint32_t,AsteriaEngineMiswritten**){
+    return ASTERIA_ENGINE_NO_AI;
+}
+void asteria_engine_miswritten_free(AsteriaEngineMiswritten*) {}
+size_t asteria_engine_miswritten_count(const AsteriaEngineMiswritten*) {return 0;}
+uint32_t asteria_engine_miswritten_begin(const AsteriaEngineMiswritten*,size_t) {return 0;}
+uint32_t asteria_engine_miswritten_length(const AsteriaEngineMiswritten*,size_t) {return 0;}
+const char* asteria_engine_miswritten_right(const AsteriaEngineMiswritten*,size_t) {return nullptr;}
 AsteriaEngine* asteria_engine_open(const char* path,const char* model,const char*,const char* tier,int gpu,
                                    const char* history,int defaults) {
     assert(string(path).find("/asteria_system.dict")!=string::npos);

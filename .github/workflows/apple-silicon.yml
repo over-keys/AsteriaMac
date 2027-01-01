@@ -42,7 +42,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends msitools
-      - name: Verify MSI digests and extract dictionary and GGUFs
+      - name: Verify MSI digests and extract dictionary and models
         run: |
           if [[ "${{ inputs.dictionary_only }}" == true ]]; then
             python3 Tools/assets.py AsteriaData --dictionary-only
@@ -97,7 +97,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .build/target
-          key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh') }}
+          key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh', 'Tools/mitsume.sh', 'Tools/MacPrediction.rs') }}
       - name: Verify packaged Asteria models on the Intel host
         if: runner.arch == 'X64'
         env:
@@ -145,4 +145,4 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .build/target
-          key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh') }}
+          key: asteria-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/metal.py', 'Tools/engine.sh', 'Tools/mitsume.sh', 'Tools/MacPrediction.rs') }}

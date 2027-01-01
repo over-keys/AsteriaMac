@@ -22,21 +22,45 @@
 #include "../Sources/Controller.mm"
 #undef main
 #undef IMKInputController
+static NSString *previewText(AsteriaPanel *panel) {
+    if(panel.ignoresMouseEvents) {
+        for(NSView *view in panel.contentView.subviews)
+            if([view isKindOfClass:NSTextField.class]) return [(NSTextField *)view stringValue];
+    }
+    return nil;
+}
 #ifndef INSTALLED_DICTIONARY
 #include <thread>
 #include <iostream>
 
 static int learns=0;
 static std::atomic<int> rankings{0},contextReads{0};
+static std::atomic_bool holdResult{false};
 namespace ast {
-Engine::Engine(const string&,const string&,bool) {}
+static std::atomic<int> predictions{0},proofCalls{0};
+MultiType::MultiType(const string&):handle(nullptr) {}
+MultiType::~MultiType()=default;
+vector<LanguageDetector::Piece> MultiType::split(const string&,const Text&,bool) const {return {};}
+bool MultiType::japanese(const string&,const Text&) const {return true;}
+bool MultiType::spaceEndsWord(const string&,const Text&) const {return false;}
+Engine::Engine(const string&,const string&,bool,const string&) {}
+void Engine::idleUnload(int) const {}
+vector<Text> Engine::predict(const Text&) const { ++predictions; return {U"日本語入力"}; }
+int Engine::proofread(const Text&,const Text&,const Text&,vector<Correction>& result) const {
+    ++proofCalls;
+    result={{0,2,U"昨日"}};
+    return ASTERIA_ENGINE_OK;
+}
 Engine::~Engine()=default;
 bool Engine::gpu() const {return false;}
 int Engine::status(bool) const {return ASTERIA_ENGINE_STATUS_READY;}
 void Engine::cancel(const std::atomic_bool&) const {}
 void Engine::learn(const Session&) const {++learns;}
-Output Engine::run(const Query& q,const std::atomic_bool&,unsigned) const {
+Output Engine::run(const Query& q,const std::atomic_bool& cancelled,unsigned) const {
+    for(int i=0;i<600 && holdResult && !cancelled;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    if(cancelled) return {};
     if(q.ai) ++rankings;
     Output o;
     o.fromDictionary=!q.ai;
@@ -64,7 +88,7 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [prefs() registerDefaults:@{@"AI":@NO,@"Learn":@NO,@"Effort":@6,@"Context":@NO,
-            @"Smart":@YES,@"Live":@NO,@"Kotoeri":@YES,@"Private":@NO}];
+            @"Smart":@YES,@"Live":@NO,@"Preview":@YES,@"Kotoeri":@YES,@"Private":@NO}];
         NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(70,70,480,180)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         LocalTextView *field=[[LocalTextView alloc] initWithFrame:window.contentView.bounds];
@@ -73,7 +97,7 @@ int main(void) {
         [window makeKeyAndOrderFront:nil];
         [window makeFirstResponder:field];
         AsteriaController *ctl=[[AsteriaController alloc] initWithServer:nil delegate:nil client:field];
-        for(int i=0;i<500 && backend().status(false)==ASTERIA_ENGINE_STATUS_LOADING;i++)
+        for(int i=0;i<500 && backend()->status(false)==ASTERIA_ENGINE_STATUS_LOADING;i++)
             [NSThread sleepForTimeInterval:0.01];
         auto send=[&](unsigned short code,NSString *text,NSUInteger flags=0){
             NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
@@ -88,6 +112,11 @@ int main(void) {
         type();
         NSLog(@"Dictionary NSTextView preedit=%@ marked=%d",field.string,(int)field.hasMarkedText);
         if(![field.string isEqualToString:@"にほんご"] || !field.hasMarkedText) return 1;
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
+        AsteriaPanel *panel=[ctl valueForKey:@"panel"];
+        if(![previewText(panel) isEqualToString:@"日本語"] ||
+           ![field.string isEqualToString:@"にほんご"] || !field.hasMarkedText) return 5;
+        NSLog(@"Dictionary NSTextView preview=%@ marked=%@",previewText(panel),field.string);
         send(kVK_Space,@" ");
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
         NSLog(@"Dictionary NSTextView converted=%@ marked=%d",field.string,(int)field.hasMarkedText);
@@ -113,6 +142,7 @@ int main(void) {
 @property(copy) NSString *marked;
 @property(copy) NSString *committed;
 @property(copy) NSString *mode;
+@property(copy) NSString *selection;
 @end
 @implementation ProbeClient
 - (void)setMarkedText:(id)text selectionRange:(NSRange)selection replacementRange:(NSRange)replacement {
@@ -120,13 +150,17 @@ int main(void) {
 }
 - (void)insertText:(id)text replacementRange:(NSRange)replacement {
     NSString *s=[text isKindOfClass:NSString.class] ? text : [text string];
+    if(self.selection && NSEqualRanges(replacement,NSMakeRange(0,self.selection.length))) {
+        self.selection=s; return;
+    }
     self.committed=[self.committed stringByAppendingString:s];
     self.marked=@"";
 }
 - (void)selectInputMode:(NSString *)mode {self.mode=mode;}
 - (NSString *)bundleIdentifier {return @"org.asteriamac.ProbeClient";}
-- (NSRange)selectedRange {return NSMakeRange(3,0);}
+- (NSRange)selectedRange {return self.selection?NSMakeRange(0,self.selection.length):NSMakeRange(3,0);}
 - (NSAttributedString *)attributedSubstringFromRange:(NSRange)range {
+    if(self.selection) return [[NSAttributedString alloc] initWithString:[self.selection substringWithRange:range]];
     ++contextReads;
     return [[NSAttributedString alloc] initWithString:[@"非公開" substringWithRange:range]];
 }
@@ -136,8 +170,8 @@ int main(void) {
     return @{};
 }
 @end
-static void pump(void) {
-    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:0.5];
+static void pump(NSTimeInterval duration=0.5) {
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:duration];
     while(deadline.timeIntervalSinceNow>0)
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
 }
@@ -146,7 +180,7 @@ int main() {
         NSLog(@"Probe start");
         [NSApplication sharedApplication];
         [prefs() registerDefaults:@{@"AI":@YES,@"Learn":@YES,@"Effort":@6,@"Context":@NO,
-            @"Smart":@YES,@"Live":@NO,@"Kotoeri":@NO,@"Private":@NO}];
+            @"Smart":@YES,@"Live":@NO,@"Preview":@YES,@"Kotoeri":@NO,@"Private":@NO}];
         ProbeClient *client=[ProbeClient new];
         AsteriaController *ctl=[[AsteriaController alloc] initWithServer:nil delegate:nil client:client];
         NSLog(@"Probe controller created");
@@ -246,6 +280,94 @@ int main() {
         type(); esc();
         if(contextReads.load()!=1) return 25;
         NSLog(@"Buffered private keys and next-query context isolation passed");
+        flip(23);
+        AsteriaPanel *panel=[ctl valueForKey:@"panel"];
+        previous=rankings;
+        type(); pump();
+        if(![previewText(panel) isEqualToString:@"日本語"] || ![client.marked isEqualToString:@"にほんご"]) return 30;
+        space();
+        if(![client.marked isEqualToString:@"日本語"] || panel.ignoresMouseEvents) return 31;
+        enter();
+        if(![client.committed isEqualToString:@"日本語"] || rankings.load()!=previous+1) return 32;
+        type(); pump(); event(kVK_ANSI_A,@"a");
+        if(panel.isVisible) return 33;
+        esc();
+        previous=rankings;
+        flip(26); type(); pump();
+        if(panel.isVisible || rankings.load()!=previous) return 34;
+        space(); enter(); pump();
+        if(![client.committed isEqualToString:@"日本語"]) return 35;
+        flip(26); flip(21); type(); pump();
+        if(panel.isVisible || ![client.marked isEqualToString:@"日本語"]) return 36;
+        esc(); flip(21);
+        flip(25); type(); pump();
+        if(panel.isVisible || ![client.marked isEqualToString:@"にほんご"]) return 37;
+        esc(); flip(25);
+        NSLog(@"Preview matches Space and respects edit, disable, live and private modes");
+        holdResult=true;
+        type(); pump(0.85);
+        if(![previewText(panel) isEqualToString:@"思考中..."]) return 38;
+        space(); esc(); holdResult=false; pump();
+        if(panel.isVisible || ![client.marked isEqualToString:@"にほんご"]) return 39;
+        esc();
+        type(); [ctl hidePalettes]; pump();
+        if(panel.isVisible) return 40;
+        esc();
+        prior=learns;
+        type(); space(); event(kVK_F2,@""); enter(); pump();
+        if(learns!=prior || ![client.committed isEqualToString:@"日本語"]) return 41;
+        type(); space(); pump(); event(kVK_F2,@""); enter(); pump();
+        if(learns!=prior || ![client.committed isEqualToString:@"日本語"]) return 42;
+        NSLog(@"Slow result cancellation, hidden palettes and F2 during conversion passed");
+        type(); space(); enter(); event(kVK_ANSI_A,@"a"); enter(); event(kVK_Delete,@"\177"); pump();
+        if(![client.committed isEqualToString:@"日本語"] || client.marked.length) return 43;
+        type(); space(); enter(); type(); space(); enter(); event(kVK_Delete,@"\177"); pump(0.8);
+        if(![client.committed isEqualToString:@"日本語日本"] || client.marked.length) return 44;
+        prior=learns;
+        type(); space(); enter(); event(kVK_ANSI_A,@"a"); [ctl deactivateServer:client]; pump();
+        if(![client.committed isEqualToString:@"にほんごあ"] || client.marked.length ||
+           learns!=prior || panel.isVisible) return 45;
+        [ctl activateServer:client];
+        type(); event(kVK_Left,@""); [ctl deactivateServer:client]; pump();
+        if(![client.committed isEqualToString:@"にほんご"] || client.marked.length || panel.isVisible) return 46;
+        [ctl activateServer:client];
+        NSLog(@"Buffered commits, repeated edits and focus-loss fallback passed");
+        auto tab=[&]{return event(kVK_Tab,@"\t");};
+        if(predictions.load()!=0) return 50;
+        prior=learns;
+        type(); tab(); pump();
+        if(![client.marked isEqualToString:@"日本語"] || predictions.load()!=1) return 51;
+        event(kVK_ANSI_3,@"3");
+        if(![client.committed isEqualToString:@"日本語入力"] || learns!=prior) return 52;
+        type(); pump(); tab(); pump();
+        if(![client.marked isEqualToString:@"日本ご"]) return 53;
+        esc(); esc();
+        type(); tab(); esc(); pump();
+        if(![client.marked isEqualToString:@"にほんご"] || panel.isVisible) return 54;
+        esc(); type(); tab(); space(); enter(); pump();
+        if(![client.committed isEqualToString:@"日本語"]) return 55;
+        type(); tab(); event(kVK_ANSI_A,@"a");
+        if(![client.marked isEqualToString:@"にほんごあ"]) return 56;
+        esc(); flip(25);
+        previous=predictions;
+        type(); tab(); pump(); enter();
+        if(predictions!=previous) return 57;
+        flip(25);
+        NSLog(@"Tab order, on-demand prediction, cancellation, privacy and learning guards passed");
+        client.selection=@"機能は雨だった。";
+        flip(52); pump(0.9);
+        if(!proofCalls.load()) return 60;
+        esc();
+        if(![client.selection isEqualToString:@"機能は雨だった。"]) return 61;
+        flip(52); pump(); space();
+        if(![client.selection isEqualToString:@"昨日は雨だった。"]) return 62;
+        client.selection=@"機能は雨だった。";
+        flip(52); pump(); client.selection=@"本文は違います。"; space();
+        if(![client.selection isEqualToString:@"本文は違います。"]) return 63;
+        previous=proofCalls; flip(25); flip(52); pump();
+        if(proofCalls!=previous) return 64;
+        flip(25);
+        NSLog(@"Proofreading confirmation, cancellation, selection change and privacy guards passed");
         NSLog(@"Controller probe complete");
         fflush(stdout);
         return 0;

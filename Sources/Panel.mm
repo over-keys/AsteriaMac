@@ -44,17 +44,12 @@
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (void)rowClicked:(NSButton *)button {if (self.onChoose) self.onChoose(button.tag);}
-- (void)present:(NSArray<NSString *> *)values index:(NSUInteger)selected
-          label:(NSString *)label rect:(NSRect)cursor {
-    if (!values.count || selected>=values.count) { [self orderOut:nil]; return; }
+- (NSVisualEffectView *)surfaceForWidth:(CGFloat)w height:(CGFloat)h rect:(NSRect)cursor {
     NSScreen *screen=NSScreen.mainScreen;
     for(NSScreen *s in NSScreen.screens) if(NSPointInRect(cursor.origin,s.frame)) {screen=s;break;}
+    if(!screen) { [self orderOut:nil]; return nil; }
     NSRect bounds=NSInsetRect(screen.visibleFrame,5,5);
-    NSUInteger start=(selected/8)*8, count=MIN(8,values.count-start);
-    CGFloat w=236,h=30*count+38;
-    for(NSString *s in values)
-        w=MAX(w,60+ceil([s sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:16]}].width));
-    w=MIN(w,MIN(460,NSWidth(bounds)));
+    w=MIN(w,NSWidth(bounds));
     CGFloat x=MIN(MAX(NSMinX(bounds),NSMinX(cursor)),NSMaxX(bounds)-w);
     CGFloat y=NSMinY(cursor)-h-5;
     if(y<NSMinY(bounds)) y=NSMaxY(cursor)+5;
@@ -65,6 +60,36 @@
     surface.state=NSVisualEffectStateActive;
     surface.wantsLayer=YES; surface.layer.cornerRadius=12; surface.layer.masksToBounds=YES;
     self.contentView=surface;
+    return surface;
+}
+- (void)preview:(NSString *)value waiting:(BOOL)waiting rect:(NSRect)cursor {
+    if(!value.length) { [self orderOut:nil]; return; }
+    // Never intercept a click intended for the app below the text.
+    self.ignoresMouseEvents=YES;
+    NSTextField *line=[NSTextField labelWithString:value];
+    line.font=[NSFont systemFontOfSize:15];
+    line.textColor=waiting ? NSColor.secondaryLabelColor : NSColor.labelColor;
+    line.maximumNumberOfLines=1;
+    line.lineBreakMode=NSLineBreakByTruncatingTail;
+    [line sizeToFit];
+    CGFloat width=MIN(580,ceil(NSWidth(line.frame))+26);
+    NSVisualEffectView *surface=[self surfaceForWidth:width height:34 rect:cursor];
+    if(!surface) return;
+    line.frame=NSMakeRect(12,6,NSWidth(surface.bounds)-24,22);
+    [surface addSubview:line];
+    [self orderFrontRegardless];
+}
+- (void)present:(NSArray<NSString *> *)values index:(NSUInteger)selected
+          label:(NSString *)label rect:(NSRect)cursor {
+    if (!values.count || selected>=values.count) { [self orderOut:nil]; return; }
+    self.ignoresMouseEvents=NO;
+    NSUInteger start=(selected/8)*8, count=MIN(8,values.count-start);
+    CGFloat w=236,h=30*count+38;
+    for(NSString *s in values)
+        w=MAX(w,60+ceil([s sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:16]}].width));
+    NSVisualEffectView *surface=[self surfaceForWidth:MIN(460,w) height:h rect:cursor];
+    if(!surface) return;
+    w=NSWidth(surface.bounds);
     for(NSUInteger i=0;i<count;++i) {
         AsteriaRow *row=[[AsteriaRow alloc] initWithFrame:NSMakeRect(6,h-7-30*(i+1),w-12,30)];
         row.bordered=NO; row.title=values[start+i]; row.tag=(NSInteger)(start+i);
