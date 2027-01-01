@@ -12,7 +12,9 @@ id=org.asteriamac.EventProbe
 if [[ $# == 1 ]]; then
     contents="$1/Contents"
     cp "$contents/Resources/"*.tsv "$probe/Resources/"
-    cp "$contents/Resources/Data/asteria_system.dict" "$probe/Resources/Data/"
+    rmdir "$probe/Resources/Data"
+    ln -s "$contents/Resources/Data" "$probe/Resources/Data"
+    ln -s "$contents/Frameworks" "$probe/Frameworks"
     flags+=(-DINSTALLED_DICTIONARY Sources/Engine.cpp Sources/MultiType.cpp -L"$contents/Frameworks" -lasteria_engine_ffi -Wl,-rpath,"$contents/Frameworks")
     id=org.asteriamac.DictionaryProbe
 else

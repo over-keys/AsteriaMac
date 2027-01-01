@@ -665,18 +665,29 @@ void addUserEntries(Results& results,const Text& reading) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:[resources() stringByAppendingPathComponent:@"Help.txt"]]];
         return;
     }
-    if(tag==30 || tag==31) {
+    if(tag==20 || tag==30 || tag==31) {
         if(tag==31 && !hasLight()) return;
-        [prefs() setBool:tag==31 forKey:@"Light"];
+        // Cancel on the old handle. Keep both the reading and any key-downs
+        // already accepted for replay while its replacement starts.
+        BOOL pending=_requested, tab=_tabPending;
+        [self invalidateRequest];
+        if(tag==20) [prefs() setBool:!enabled(@"AI") forKey:@"AI"];
+        else [prefs() setBool:tag==31 forKey:@"Light"];
+        (void)backend();
+        if(_state && !_state->empty() && !_state->converting()) {
+            if(tab) [self startTab];
+            else if(pending) [self startConversion:YES];
+            else [self afterEdit];
+        }
+        return;
     }
-    else if(tag==1 || tag==2) [prefs() setBool:tag==2 forKey:@"Kotoeri"];
+    if(tag==1 || tag==2) [prefs() setBool:tag==2 forKey:@"Kotoeri"];
     else if(tag>=11 && tag<=18) [prefs() setInteger:tag-10 forKey:@"Effort"];
     else {
-        NSString *name=(@{@20:@"AI",@21:@"Live",@22:@"Learn",@23:@"Context",@24:@"Smart",@25:@"Private",@26:@"Preview",@27:@"MultiType",@28:@"KanaFirst",@29:@"IdleUnload"})[@(tag)];
+        NSString *name=(@{@21:@"Live",@22:@"Learn",@23:@"Context",@24:@"Smart",@25:@"Private",@26:@"Preview",@27:@"MultiType",@28:@"KanaFirst",@29:@"IdleUnload"})[@(tag)];
         if(!name) return;
         [prefs() setBool:!enabled(name) forKey:name];
     }
-    if(tag==20 || tag==30 || tag==31) (void)backend();
     if(tag==29) backend()->idleUnload(enabled(@"IdleUnload")?300:0);
     if(tag==25 || tag==27) prepareMultiType();
     if(_state && !_state->empty()) {
@@ -699,7 +710,13 @@ void addUserEntries(Results& results,const Text& reading) {
             return;
         }
         if(_requested) {
-            [self commitComposition:self.client];
+            if(tag==23 && !enabled(@"Context")) {
+                BOOL tab=_tabPending;
+                [self invalidateRequest];
+                _state->left.clear(); _state->following.clear();
+                if(tab) [self startTab];
+                else [self startConversion:YES];
+            }
             return;
         }
         if(enabled(@"Private") || !enabled(@"Context")) { _state->left.clear();_state->following.clear(); }
@@ -741,6 +758,7 @@ void addUserEntries(Results& results,const Text& reading) {
     add(languages,@"日本語と英語を自動判別",27,enabled(@"MultiType"));
     add(languages,@"ひらがなで打ち始める",28,enabled(@"KanaFirst"));
     NSMenu *effort=sub(@"思考時間");
+    menu.itemArray.lastObject.enabled=!useLight;
     for(int i=1;i<=8;++i) {
         NSString *hint=i==1?@"  速い":(i==6?@"  標準":(i==8?@"  じっくり":@""));
         add(effort,[NSString stringWithFormat:@"%d%@",i,hint],10+i,[prefs() integerForKey:@"Effort"]==i);

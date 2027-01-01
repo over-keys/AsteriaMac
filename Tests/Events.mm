@@ -133,6 +133,36 @@ int main(void) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1]];
         NSLog(@"Dictionary NSTextView Return then Backspace=%@ marked=%d",field.string,(int)field.hasMarkedText);
         if(![field.string isEqualToString:@"日本"] || field.hasMarkedText) return 4;
+        if([NSFileManager.defaultManager fileExistsAtPath:[dataDirectory() stringByAppendingPathComponent:@"mitsume/lexicon.dict"]]) {
+            auto menuItem=[&](NSInteger tag)->NSMenuItem *{
+                for(NSMenuItem *parent in [ctl menu].itemArray) {
+                    if(parent.tag==tag) return parent;
+                    NSMenuItem *option=[parent.submenu itemWithTag:tag];
+                    if(option) return option;
+                }
+                return nil;
+            };
+            auto click=[&](NSInteger tag) {
+                NSMenuItem *item=menuItem(tag);
+                if(!item || !item.enabled) return false;
+                [ctl asteriaCommand:@{(NSString *)kIMKCommandMenuItemName:item}];
+                return true;
+            };
+            if(!hasLight() || !click(31) || !click(20)) return 70;
+            for(NSInteger tag:{31,30}) {
+                if(tag==30 && !click(tag)) return 71;
+                auto service=backend();
+                if(service->lightweight()!=(tag==31) || menuItem(tag).state!=NSControlStateValueOn) return 72;
+                for(int i=0;i<1800 && service->status(true)==ASTERIA_ENGINE_STATUS_LOADING;++i)
+                    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                if(service->status(true)!=ASTERIA_ENGINE_STATUS_READY) return 73;
+                std::atomic_bool cancel{false};
+                auto output=service->run({U"にほんご",U"",U"",{},true,6},cancel,30000);
+                if(output.rows.empty() || !output.ranked || output.fromDictionary || joined(output.rows[0])!=U"日本語") return 74;
+                NSLog(@"Installed model switch %@ first=%@",menuItem(tag).title,ns(joined(output.rows[0])));
+            }
+            if(!click(20)) return 75;
+        }
         return 0;
     }
 }
@@ -328,7 +358,7 @@ int main() {
         if(![client.committed isEqualToString:@"にほんごあ"] || client.marked.length ||
            learns!=prior || panel.isVisible) return 45;
         [ctl activateServer:client];
-        type(); event(kVK_Left,@""); [ctl deactivateServer:client]; pump();
+        type(); event(kVK_LeftArrow,@""); [ctl deactivateServer:client]; pump();
         if(![client.committed isEqualToString:@"にほんご"] || client.marked.length || panel.isVisible) return 46;
         [ctl activateServer:client];
         NSLog(@"Buffered commits, repeated edits and focus-loss fallback passed");
