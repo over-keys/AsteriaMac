@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   qt:
+    if: false
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -28,3 +29,57 @@ jobs:
           key: mac-qt-arm64-v1-${{ hashFiles('Hybrid/qt.sh', '.build/mozc/src/build_tools/build_qt.py') }}
       - run: bash Hybrid/qt.sh
         if: steps.qt.outputs.cache-hit != 'true'
+  lexicon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: bash Hybrid/checkout.sh
+      - uses: actions/cache@v5
+        id: dict
+        with:
+          path: |
+            .build/mozc/src/data/kotori
+            .build/mozc/src/data/single_kanji
+          key: m2-lexicon-v1-${{ hashFiles('Hybrid/lexicon.sh', 'Hybrid/checkout.sh') }}
+      - run: bash Hybrid/lexicon.sh
+        if: steps.dict.outputs.cache-hit != 'true'
+  core:
+    needs: lexicon
+    runs-on: macos-26
+    timeout-minutes: 80
+    env:
+      USE_BAZEL_VERSION: 9.0.2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: bash Hybrid/checkout.sh
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            .build/mozc/src/data/kotori
+            .build/mozc/src/data/single_kanji
+          key: m2-lexicon-v1-${{ hashFiles('Hybrid/lexicon.sh', 'Hybrid/checkout.sh') }}
+          fail-on-cache-miss: true
+      - name: Prepare upstream Mozc build
+        run: |
+          command -v bazelisk || brew install bazelisk
+          cd .build/asteria
+          bash mozc/tools/mac/make_icons.sh "$PWD/../mozc/src"
+          python3 mozc/tools/set_msi_version.py ../mozc/src/version.bzl --version-file mozc/VERSION
+          cd ../mozc/src
+          bazelisk test --config release_build --define=asteria_name_lexicon=true --disk_cache="$HOME/m2-bazel" --test_output=errors //session:session_test //engine:engine_converter_test
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ~/m2-bazel
+          key: m2-bazel-v1-${{ github.run_id }}
