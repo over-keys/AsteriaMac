@@ -60,6 +60,9 @@ def apply(src: Path) -> None:
     anchor = '        SettingItem(\n          id: "asteria_think_preset", title: "思考時間",'
     replace('gui/asteria_mac/settings_ui/SettingsItems.swift', anchor, SETTING + anchor)
 
+    replace('gui/config_dialog/kotori_settings_data.cc',
+            'モデルを読み込んでいます。終わるまで、変換は AI の結果を待ちます',
+            'モデルを読み込んでいます')
     header = (src / 'rewriter/asteria_engine_client.h').read_text(encoding='utf-8')
     if 'PeekState(' not in header:
         raise SystemExit('apply light.py before warm.py')

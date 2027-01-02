@@ -1,4 +1,38 @@
-# Asteria Mac
+# Asteria Mac 0.3.0 Preview
+
+Apple Silicon 向けの非公式試験版です。[本家の macOS 対応 PR #537](https://github.com/aruiki/Asteria-Japanese-IME/pull/537) の Mozc 入力部、候補ウィンドウ、SwiftUI の設定画面と、Asteria Mac の軽量モデル、起動時の辞書変換、選択した文の AI 校正を組み合わせています。対象は M2 を含む Apple Silicon、macOS 13 以降です。
+
+## 試す
+
+1. GitHub にログインし、[統合版のビルド一覧](https://github.com/over-keys/AsteriaMac/actions?query=branch%3Afeature%2Fm2-hybrid) で成功した実行を開き、Artifacts の **AsteriaMac-0.3.0-preview-arm64** をダウンロードします。保存期間は 7 日間です。
+2. ZIP を展開し、同じフォルダで `shasum -a 256 -c *.pkg.sha256` を実行します。一致したら同梱の pkg を開きます。アプリはアドホック署名です。インストーラーは Developer ID 未署名・未公証のため、macOS が開くのを止める場合があります。
+3. ログアウトしてログインし直し、入力メニューで「ひらがな (Asteria Preview)」を選びます。表示されない場合は「システム設定」→「キーボード」→「入力ソース」の「編集…」→「＋」→「日本語」から追加します。
+
+本家と [Asteria Mac 0.2.0](https://github.com/over-keys/AsteriaMac/tree/main) とはアプリ、モデルの置き場所、設定、学習履歴が別です。自動で移行しません。試用を終えるときは入力ソースから試験版を外し、入力を切り替えた上で、アプリケーションの AsteriaPreview フォルダにある UninstallAsteriaPreview.app を使います。個人の設定と学習履歴は残ります。
+
+## M2 での使い分け
+
+変換を確定または取り消してから、メニューバーの入力メニューで「変換オプション」を開きます。ここからモデル、ライブ変換、MultiType を変更できます。設定画面の「AI モデル」と選択を共有します。
+
+| 項目 | 動作 |
+| --- | --- |
+| 高精度（初期設定） | Metal を使い、前後の文脈を考慮して候補を選びます。「設定…」で思考時間を調整できます。 |
+| 軽量（Mitsume） | Mitsume を CPU で使います。ほかのアプリと一緒に使ってメモリが気になるときの選択肢です。 |
+| AI の準備中は辞書で変換する（初期設定でオン） | モデルの読み込み中にスペースキーを押すと辞書で変換します。準備が済むと次の変換から AI を使います。 |
+| 選択した文を AI で校正 | 高精度の準備後に、対応アプリで 1 文を選択し、入力メニューから実行します。選択範囲が変わると中止します。通常の「再変換」も使えます。 |
+
+高精度と軽量の両モデルが含まれます。初期設定では両方を同時に先読みしません。Metal が使えない場合は軽量に切り替わります。M2 実機での速度、メモリ使用量、各アプリでの文字入力と校正は未検証です。
+
+## ソースと検証
+
+- 本家の [macOS 対応コード](https://github.com/aruiki/Asteria-Japanese-IME/commit/3e643643ac736e35b0193ea0aaf37fb8c855283b)、[Mozc](https://github.com/google/mozc/tree/a069a88d4cb5c011de0f9aebb6c149a1c808d904)、[Mitsume](https://github.com/sizumita/mitsume-engine/tree/2eb502377e1b4fcb04fdd3fa20f801dca2b86772) の版を固定しています。辞書とモデルは本家 v5.22.0 の配布ファイルから SHA-256 照合後に取り出します。
+- [ビルド手順と確認項目](Hybrid/README.md) · [GitHub Actions の定義](.github/workflows/m2.yml) · [追加した処理](Hybrid)
+- Asteria © 2026 aruiki, stemstudio.dev. macOS port © 2027 Daisuke Nishihama. Based on Mozc © 2010–2026 Google LLC. 本リポジトリのソースは [AGPL-3.0-only](LICENSE) です。各部品はそれぞれの使用条件に従います。第三者の表示とモデルのライセンスは入力アプリの Contents/Resources とその中の mitsume フォルダにあります。
+
+---
+
+<details>
+<summary>従来版 0.2.0 の説明（Build.command は従来版専用）</summary>
 
 [aruiki/Asteria-Japanese-IME v5.22.0](https://github.com/aruiki/Asteria-Japanese-IME/tree/4c88c8d55c34265ad50f03f42a309d74acd5ca9a) の非公式 Apple Silicon 移植版。M2、macOS 13 以降を対象とする開発版です。ビルドとテストの結果は[検証記録](docs/Verification.md)で確認できます。M2 実機での入力と Metal の動作は未確認です。
 
@@ -88,3 +122,5 @@ bash Build.command
 ## 出典とライセンス
 
 Asteria © 2026 aruiki, stemstudio.jp。Mac 移植部分を含むソースは [AGPL-3.0-only](LICENSE)。本家のリビジョンと変更点は Tools/engine.sh と Tools/metal.py にあります。Tests/Headers/asteria_engine.h と docs/licenses.md は本家 v5.22.0 由来です。Mozc の入力表と Info.plist のモード定義は [BSD-3-Clause ほか](Resources/LICENSE-Mozc.txt)。llama.cpp は [固定コミット](https://github.com/ggml-org/llama.cpp/tree/7fe450e19305b828c199d602c23a8337aaa1f03b) を使用します。モデルや辞書の条件は [本家のライセンス一覧](docs/licenses.md) およびアプリの Resources/Data 内の各 NOTICE・LICENSE を参照してください。再配布する際は対応ソース一式と第三者表示を添付してください。
+
+</details>

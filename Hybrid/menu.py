@@ -139,6 +139,27 @@ TEST_F(MozcImkInputControllerTest, HybridOptionsLeaveMarkedTextUntouched) {
 '''
 
 
+# SwiftUI already reloads before patching the fields it changed. The fallback
+# Qt dialog saves a snapshot, so reconcile its three input-menu fields too.
+MERGE = '''  config::Config current;
+  if (!GetConfig(&current)) {
+    QMessageBox::critical(this, windowTitle(), tr("Failed to get current config values."));
+    return false;
+  }
+  if (config.asteria_ai_model() == base_config_.asteria_ai_model()) {
+    config.set_asteria_ai_model(current.asteria_ai_model());
+    config.set_asteria_accurate_on_integrated_gpu(current.asteria_accurate_on_integrated_gpu());
+  }
+  if (config.kotori_live_conversion() == base_config_.kotori_live_conversion()) {
+    config.set_kotori_live_conversion(current.kotori_live_conversion());
+  }
+  if (config.asteria_switchless() == base_config_.asteria_switchless()) {
+    config.set_asteria_switchless(current.asteria_switchless());
+  }
+  config.set_asteria_mac_dictionary_on_startup(current.asteria_mac_dictionary_on_startup());
+'''
+
+
 def apply(src: Path) -> None:
     base = src / "mac/mozc_imk_input_controller"
     entries = [
@@ -155,6 +176,15 @@ def apply(src: Path) -> None:
         if replacement is None:
             replacement = anchor + "\n" + DECLARATIONS if suffix == ".h" else TESTS + anchor
         pending[path] = text.replace(anchor, replacement)
+    dialog = src / "gui/config_dialog/config_dialog.cc"
+    text = dialog.read_text()
+    anchor = "  // Kotori: サーバーの保存成功を確認するまで、適用済み表示や終了を行わない。"
+    saved = "  base_config_ = config;\n  if (kotoriSupportReminderCheckBox_"
+    if text.count(anchor) != 1 or text.count(saved) != 1:
+        raise SystemExit("Unexpected Qt settings revision")
+    pending[dialog] = text.replace(anchor, MERGE + anchor).replace(saved,
+        "  asteriaAiModelComboBox_->setCurrentIndex(static_cast<int>(config.asteria_ai_model()));\n"
+        "  kotoriLiveConversionCheckBox_->setChecked(config.kotori_live_conversion());\n" + saved)
     for path, text in pending.items():
         path.write_text(text, encoding="utf-8")
 

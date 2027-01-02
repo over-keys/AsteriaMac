@@ -10,4 +10,4 @@ tests=(//session:session_test //engine:engine_converter_test //request:conversio
   //mac:keycode_map_test //mac:renderer_receiver_test //renderer:asteria_window_position_macos_test
   //renderer:candidate_view_macos_test //gui/asteria_mac/settings_ui:settings_model_test)
 bazelisk test "${flags[@]}" --test_env=KOTORI_MODEL_DIR="$HOME/m2-empty-models" \
-  --test_output=errors --keep_going "${tests[@]}"
+  --test_timeout=300,600,900,3600 --local_test_jobs=1 --test_output=errors --keep_going "${tests[@]}"

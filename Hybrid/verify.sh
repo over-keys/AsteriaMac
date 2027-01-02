@@ -48,4 +48,6 @@ test -e "/Applications/AsteriaPreview/UninstallAsteriaPreview.app/Contents/Info.
 test -x "/Applications/AsteriaPreview/ConfigDialog.app/Contents/MacOS/ConfigDialog"
 test -x "/Applications/AsteriaPreview/DictionaryTool.app/Contents/MacOS/DictionaryTool"
 python3 Hybrid/smoke.py "$resources" "$models"
+env -i HOME="$HOME" PATH="/usr/bin:/bin" \
+  .build/mozc/src/bazel-bin/rewriter/asteria_mac_installed "$resources" "$models"
 cat "dist/$pkg.sha256"

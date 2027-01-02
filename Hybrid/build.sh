@@ -31,7 +31,8 @@ NOTICE
 python3 Hybrid/smoke.py "$rt" "$rt"
 cd "$src"
 flags=(--config release_build --define=asteria_name_lexicon=true --disk_cache="$HOME/m2-bazel")
-bazelisk build "${flags[@]}" //gui/asteria_mac:settings_test //gui/asteria_mac:settings_service_test
+bazelisk build "${flags[@]}" //gui/asteria_mac:settings_test //gui/asteria_mac:settings_service_test \
+  //rewriter:asteria_mac_installed
 for test in settings_test settings_service_test; do
   DYLD_FRAMEWORK_PATH="$PWD/third_party/qt/lib" QT_PLUGIN_PATH="$PWD/third_party/qt/plugins" \
     QT_QPA_PLATFORM=offscreen "bazel-bin/gui/asteria_mac/$test"
