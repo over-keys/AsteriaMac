@@ -1,0 +1,16 @@
+Asteria Mac 0.3.0 Preview  ·  Apple Silicon
+本家の macOS 対応をもとにした非公式試験版です。
+
+1. ZIP を展開し、同じフォルダで shasum -a 256 -c *.pkg.sha256 を実行します。
+2. pkg を開いてインストールします。Developer ID 署名と公証はありません。
+3. ログアウトして再ログイン後、システム設定の「キーボード」→「テキスト入力」→「編集」から「日本語」の Asteria Preview を追加します。
+4. 入力メニューの「変換オプション」で「高精度」と「軽量（Mitsume）」を選べます。
+   初期設定は高精度です。Metal が使えない環境では軽量で動きます。
+5. 入力メニューの「設定…」には AI 起動中の辞書変換、思考時間、キー操作などがあります。
+
+本家 Asteria、Asteria Mac 0.2.0 の設定や学習履歴は引き継ぎません。
+削除する際は入力ソースを外し、アプリケーションの AsteriaPreview フォルダの
+UninstallAsteriaPreview.app を使います。設定と学習履歴は残ります。
+
+ソースと検証手順
+https://github.com/over-keys/AsteriaMac/tree/feature/m2-hybrid

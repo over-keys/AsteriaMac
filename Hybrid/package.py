@@ -32,7 +32,8 @@ def patch(src):
         'config.bzl', 'base/mac/mac_util.mm', 'base/const.h', 'build_tools/tweak_info_plist.py',
         'build_tools/tweak_info_plist_strings.py', 'server/Info.plist', 'renderer/mac/Info.plist',
         'rewriter/lm_rewriter.cc', 'mac/build_package.py', 'mac/tweak_installer_files.py',
-        'mac/Uninstaller/Uninstaller.mm', 'mac/ActivatePane/ActivatePane.mm',
+        'mac/Uninstaller/Uninstaller.mm', 'mac/Uninstaller/DialogsController.mm',
+        'mac/ActivatePane/ActivatePane.mm',
         'data/asteria_mac/NOTICE-third-party.txt')]
     files += list((src / 'data/mac').glob('*mozc_tool_info'))
     files += [p for p in installer.rglob('*') if p.is_file() and
@@ -47,8 +48,12 @@ def patch(src):
             ('AsteriaRenderer', APP+'Renderer'), ('Asteria.app', APP+'.app'),
             ('Application Support/Asteria', 'Application Support/'+APP),
             ('/Applications/Asteria', '/Applications/'+APP),
+            ('Asteria を削除', 'Asteria Mac（試験版）を削除'), ('Uninstall Asteria?', 'Uninstall Asteria Preview?'),
+            ('add Asteria to', 'add Asteria Preview to'), ('Asteria has', 'Asteria Preview has'),
+            ('Asteria couldn’t', 'Asteria Preview couldn’t'), ('Asteria was', 'Asteria Preview was'),
             ('Asteria.event.', APP+'.event.'), ('Asteria 日本語入力', 'Asteria Mac（試験版）'),
             ('(Asteria)', '(Asteria Preview)'), ('Asteria の削除', 'Asteria Mac（試験版）の削除'),
+            ('<b>Asteria</b>', '<b>Asteria Preview</b>'),
             ('"$uid" Asteria\n', '"$uid" '+APP+'\n'),
         ):
             s = s.replace(old, new)
@@ -91,6 +96,16 @@ def patch(src):
     assert f'kInstallDirName[] = "{APP}"' in (src/'base/const.h').read_text()
     assert BUNDLE in (src/'config.bzl').read_text()
     assert 'rm -Rf' not in (installer/'preflight_template.sh').read_text()
+    # Keep the parent folders if the user placed additional files there.
+    uninstaller = mac/'Uninstaller/Uninstaller.mm'
+    edit(uninstaller, f'"/Applications/{APP}",',
+         ',\n      '.join(f'"/Applications/{APP}/{path}"' for path in
+                           ('ConfigDialog.app', 'DictionaryTool.app', '.localized/en.strings',
+                            '.localized/ja.strings', f'Uninstall{APP}.app')) + ',')
+    edit(uninstaller, f'"/Library/Application Support/{APP}",',
+         f'"/Library/Application Support/{APP}/Models",')
+    edit(mac/'build_package.py', "if 'AsteriaModels' not in line",
+         f"if 'AsteriaModels' not in line and '{APP}Models' not in line")
     edit(data/'BUILD.bazel', '        "mitsume/english.dat",',
          '        "mitsume/english.dat",\n'+
          '\n'.join(f'        "{name}",' for name in EXTRA))

@@ -46,10 +46,44 @@ jobs:
           python3 Tools/assets.py AsteriaData
           (cd AsteriaData && find . -type f -print0 | sort -z | xargs -0 sha256sum) > data.sha256
           mv data.sha256 AsteriaData/
+  runtime:
+    needs: data
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: bash Hybrid/checkout.sh
+      - uses: actions/cache@v5
+        id: runtime
+        with:
+          path: .build/asteria/target/mac/runtime
+          key: mac-runtime-v1-${{ hashFiles('Hybrid/checkout.sh','Hybrid/light.py','Tools/mitsume.sh','Hybrid/runtime.sh') }}
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install stable --profile minimal --component rust-docs
+          rustup default stable
+          rustup component add rust-docs
+          bash Hybrid/runtime.sh
+      - uses: actions/cache/restore@v5
+        with:
+          path: AsteriaData
+          key: m2-models-v1-${{ hashFiles('Tools/assets.py') }}
+          fail-on-cache-miss: true
+      - name: Verify the bundled Mitsume model on arm64
+        run: |
+          rt=.build/asteria/target/mac/runtime
+          mkdir -p "$RUNNER_TEMP/m2-test"
+          cp "$rt"/*.dylib AsteriaData/asteria_system.dict "$RUNNER_TEMP/m2-test/"
+          python3 Hybrid/smoke.py "$RUNNER_TEMP/m2-test" AsteriaData
   package:
-    needs: [lexicon, data]
+    needs: [lexicon, data, runtime]
     runs-on: macos-26
-    timeout-minutes: 115
+    timeout-minutes: 150
     env:
       USE_BAZEL_VERSION: 9.0.2
     steps:
@@ -75,10 +109,38 @@ jobs:
           path: ~/m2-bazel
           key: m2-bazel-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: m2-bazel-v1-
+      - uses: actions/cache/restore@v5
+        with:
+          path: .build/asteria/target/mac/runtime
+          key: mac-runtime-v1-${{ hashFiles('Hybrid/checkout.sh','Hybrid/light.py','Tools/mitsume.sh','Hybrid/runtime.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v5
+        with:
+          path: AsteriaData
+          key: m2-models-v1-${{ hashFiles('Tools/assets.py') }}
+          fail-on-cache-miss: true
       - name: Apply port and validate Cocoa menus
         run: bash Hybrid/prepare.sh
       - name: Test conversion, Mac input, proofreading and settings
         run: bash Hybrid/check.sh
+      - uses: actions/cache@v5
+        id: qt
+        with:
+          path: .build/mozc/src/third_party/qt
+          key: mac-qt-arm64-v1-${{ hashFiles('Hybrid/qt.sh', '.build/mozc/src/build_tools/build_qt.py') }}
+      - if: steps.qt.outputs.cache-hit != 'true'
+        run: bash Hybrid/qt.sh
+      - name: Test packaged models, build settings and generate installer
+        run: bash Hybrid/build.sh
+      - name: Install and check model loading, signatures and bundle identifiers
+        run: bash Hybrid/verify.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AsteriaMac-0.3.0-preview-arm64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - uses: actions/cache/save@v5
         if: always()
         with:
