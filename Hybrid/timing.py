@@ -59,7 +59,10 @@ def patch(src):
     new = """  void Start() {
     [controller_ reconversionClicked:nil];
     Wait();
-    for (int i = 0; i < 100 && Marked().empty() && Notice().empty(); ++i) {
+    // For a client that ignores the range, the first marked text is an
+    // intermediate state. Wait for the subsequent recovery notification.
+    for (int i = 0; i < 180 && Notice().empty() &&
+         (client_.ignoresRange || Marked().empty()); ++i) {
       Wait(0.02);
     }
   }"""
