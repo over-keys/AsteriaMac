@@ -7,27 +7,6 @@ on:
 permissions:
   contents: read
 jobs:
-  qt:
-    runs-on: macos-15
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - run: |
-          df -h .
-          xcodebuild -version
-          bash Hybrid/checkout.sh
-      - uses: actions/cache@v5
-        id: qt
-        with:
-          path: .build/mozc/src/third_party/qt
-          key: mac-qt-arm64-v1-${{ hashFiles('Hybrid/qt.sh', '.build/mozc/src/build_tools/build_qt.py') }}
-      - run: bash Hybrid/qt.sh
-        if: steps.qt.outputs.cache-hit != 'true'
   lexicon:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -67,9 +46,12 @@ jobs:
           python3 Tools/assets.py AsteriaData
           (cd AsteriaData && find . -type f -print0 | sort -z | xargs -0 sha256sum) > data.sha256
           mv data.sha256 AsteriaData/
-  runtime:
+  package:
+    needs: [lexicon, data]
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 115
+    env:
+      USE_BAZEL_VERSION: 9.0.2
     steps:
       - uses: actions/checkout@v6
         with:
@@ -77,15 +59,28 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: bash Hybrid/checkout.sh
-      - uses: actions/cache@v5
-        id: runtime
+      - run: |
+          test "$(uname -m)" = arm64
+          command -v bazelisk || brew install bazelisk
+          bash Hybrid/checkout.sh
+      - uses: actions/cache/restore@v5
         with:
-          path: .build/asteria/target/mac/runtime
-          key: mac-runtime-v1-${{ hashFiles('Hybrid/checkout.sh','Hybrid/light.py','Tools/mitsume.sh','Hybrid/runtime.sh') }}
-      - if: steps.runtime.outputs.cache-hit != 'true'
-        run: |
-          rustup toolchain install stable --profile minimal --component rust-docs
-          rustup default stable
-          rustup component add rust-docs
-          bash Hybrid/runtime.sh
+          path: |
+            .build/mozc/src/data/kotori
+            .build/mozc/src/data/single_kanji
+          key: m2-lexicon-v1-${{ hashFiles('Hybrid/lexicon.sh', 'Hybrid/checkout.sh') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/m2-bazel
+          key: m2-bazel-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: m2-bazel-v1-
+      - name: Apply port and validate Cocoa menus
+        run: bash Hybrid/prepare.sh
+      - name: Test conversion, Mac input, proofreading and settings
+        run: bash Hybrid/check.sh
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ~/m2-bazel
+          key: m2-bazel-v1-${{ github.run_id }}-${{ github.run_attempt }}
