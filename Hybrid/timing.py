@@ -31,7 +31,63 @@ CONTROLLER = '''#include <chrono>
 '''
 
 
+def text_area_clock(mac):
+    # A 40 ms sleep on a busy runner can exceed the 100 ms "very slow"
+    # boundary. Compile the same implementation against a deterministic
+    # clock only in the small text-area test. The shipping library is intact.
+    build = mac / "BUILD.bazel"
+    old = '''    srcs = ["asteria_text_area_test.cc"],
+    deps = [
+        ":asteria_text_area",'''
+    new = '''    srcs = [
+        "asteria_text_area_test.cc",
+        "asteria_text_area_test_clock.cc",
+        "asteria_text_area.h",
+    ],
+    deps = ['''
+    rules = build.read_text()
+    assert rules.count(old) == 1
+    build.write_text(rules.replace(old, new))
+
+    source = (mac / "asteria_text_area.cc").read_text()
+    clock = "std::chrono::steady_clock::now()"
+    assert source.count(clock) == 2
+    source = source.replace("namespace mac {", """namespace mac {
+extern std::chrono::steady_clock::time_point test_now;""", 1)
+    (mac / "asteria_text_area_test_clock.cc").write_text(source.replace(clock, "test_now"))
+
+    test = mac / "asteria_text_area_test.cc"
+    text = test.read_text()
+    assert text.count("absl::SleepFor(delay_);") == 1
+    text = text.replace('#include <functional>', '#include <chrono>\n#include <functional>')
+    text = text.replace("namespace mac {", """namespace mac {
+std::chrono::steady_clock::time_point test_now{};""", 1)
+    text = text.replace("absl::SleepFor(delay_);",
+                        "test_now += std::chrono::milliseconds(absl::ToInt64Milliseconds(delay_));")
+    very_slow = """
+TEST(AsteriaTextAreaTest, VerySlowAppWaitsLongerBeforeRetry) {
+  FakeApp app(10, 0);
+  app.delay_ = absl::Milliseconds(110);
+  AsteriaTextArea area;
+  area.Measure(5, 30, app.Reader());
+  EXPECT_EQ(app.TakeAsked(), (std::vector<int>{5}));
+  app.delay_ = absl::ZeroDuration();
+  for (int length = 31; length <= 230; ++length) {
+    EXPECT_FALSE(area.Update(5, length, app.Reader()));
+  }
+  EXPECT_TRUE(app.TakeAsked().empty());
+  EXPECT_TRUE(area.Update(5, 231, app.Reader()));
+  EXPECT_FALSE(app.TakeAsked().empty());
+  EXPECT_GT(area.lines()->bottom, app.Line(5).bottom);
+}
+"""
+    anchor = "TEST(AsteriaTextAreaTest, SlowAppIsAskedOnce) {"
+    assert text.count(anchor) == 1
+    test.write_text(text.replace(anchor, very_slow + "\n" + anchor))
+
+
 def patch(src):
+    text_area_clock(src / "mac")
     path = src / "mac/mozc_imk_input_controller_test.mm"
     text = path.read_text()
     assertions = [line for line in text.splitlines() if 'EXPECT_' in line or 'ASSERT_' in line]
