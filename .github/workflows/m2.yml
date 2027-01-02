@@ -1,0 +1,30 @@
+name: Apple Silicon · Mozc + Mitsume
+on:
+  push:
+    branches: [feature/m2-hybrid]
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qt:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          df -h .
+          xcodebuild -version
+          bash Hybrid/checkout.sh
+      - uses: actions/cache@v5
+        id: qt
+        with:
+          path: .build/mozc/src/third_party/qt
+          key: mac-qt-arm64-v1-${{ hashFiles('Hybrid/qt.sh', '.build/mozc/src/build_tools/build_qt.py') }}
+      - run: bash Hybrid/qt.sh
+        if: steps.qt.outputs.cache-hit != 'true'
