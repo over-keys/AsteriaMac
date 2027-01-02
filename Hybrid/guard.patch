@@ -24,7 +24,7 @@ index 63486a6..56a90a6 100644
  - (const mozc::commands::Output *)trim:(const mozc::commands::Output *)output
                                    into:(mozc::commands::Output *)trimmed;
 diff --git a/src/mac/asteria_proofread.mm b/src/mac/asteria_proofread.mm
-index 0fe09e9..d98f434 100644
+index 0fe09e9..8ff5408 100644
 --- a/src/mac/asteria_proofread.mm
 +++ b/src/mac/asteria_proofread.mm
 @@ -155,6 +155,8 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
@@ -118,7 +118,18 @@ index 0fe09e9..d98f434 100644
    }
  }
 
-@@ -509,11 +553,15 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -492,6 +536,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+     initialLength_ = [(id<HybridDocumentLength>)client_ length];
+   }
+   [host_ asteriaProofreadShow:output at:replaced client:client_];
++  // A synchronous text view can stop reporting markedRange as soon as
++  // focus changes. Remember a verified placement now, while it is visible.
++  // A delayed client must still be given time before attempting recovery.
++  if (checks_) [self checkOthersAllowingRestore:NO];
+   if (checks_) {
+     checkDelay_ = kCheckDelay;
+     [self scheduleCheck];
+@@ -509,11 +557,15 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
  - (void)checkAgain {
    [self checkOthers];
    if (!checks_) {
@@ -135,10 +146,14 @@ index 0fe09e9..d98f434 100644
      return;
    }
    [self scheduleCheck];
-@@ -522,11 +570,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -522,11 +574,14 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
  // 場所の指定を無視するアプリでは、選んでいた文章の全部が、開いた言葉だけに置き換わる。そうなっていたら、元に戻して終わる。
  // 書き換えるのが遅いアプリで、変換中の字がまだ届いていなければ、何も決めない(checks_ は YES のまま)。
  - (void)checkOthers {
++  [self checkOthersAllowingRestore:YES];
++}
++
++- (void)checkOthersAllowingRestore:(BOOL)canRestore {
 +  if (!checks_ || !opened_) return;
    if (![host_ hybridCanReadClient:client_]) {
 -    checks_ = NO;
@@ -150,7 +165,7 @@ index 0fe09e9..d98f434 100644
      return;
    }
    // 候補を選んだ後かもしれないので、いま変換中の字で比べる。
-@@ -536,7 +583,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -536,7 +591,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
      return;
    }
    if (marked.location != selection_.location) {
@@ -161,6 +176,14 @@ index 0fe09e9..d98f434 100644
      return;
    }
    NSString *wanted = [text_
+@@ -549,6 +606,7 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+     checks_ = NO;
+     return;
+   }
++  if (!canRestore) return;
+   if (now == nil) {
+     // 文が消えて文書が短くなると、前の長さでは読めないアプリがある。変換中の字のすぐ後ろで文書が終わっていれば、消えている。
+     const NSRange range = NSMakeRange(selection_.location, [shown length]);
 diff --git a/src/mac/asteria_proofread_test.mm b/src/mac/asteria_proofread_test.mm
 index e6fb774..3ba708e 100644
 --- a/src/mac/asteria_proofread_test.mm
