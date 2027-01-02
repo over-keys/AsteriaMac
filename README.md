@@ -25,7 +25,7 @@ Apple Silicon 向けの非公式試験版です。[本家の macOS 対応 PR #53
 
 ## ソースと検証
 
-- 本家の [macOS 対応コード](https://github.com/aruiki/Asteria-Japanese-IME/commit/3e643643ac736e35b0193ea0aaf37fb8c855283b)、[Mozc](https://github.com/google/mozc/tree/a069a88d4cb5c011de0f9aebb6c149a1c808d904)、[Mitsume](https://github.com/sizumita/mitsume-engine/tree/2eb502377e1b4fcb04fdd3fa20f801dca2b86772) の版を固定しています。辞書とモデルは本家 v5.22.0 の配布ファイルから SHA-256 照合後に取り出します。
+- 本家の [macOS 対応コード](https://github.com/aruiki/Asteria-Japanese-IME/commit/7546f12bf86f7bc7ebb5fc2398f95af28c27c32c)、[Mozc](https://github.com/google/mozc/tree/a069a88d4cb5c011de0f9aebb6c149a1c808d904)、[Mitsume](https://github.com/sizumita/mitsume-engine/tree/2eb502377e1b4fcb04fdd3fa20f801dca2b86772) の版を固定しています。辞書とモデルは本家 v5.22.0 の配布ファイルから SHA-256 照合後に取り出します。
 - [ビルド手順と確認項目](Hybrid/README.md) · [GitHub Actions の定義](.github/workflows/m2.yml) · [追加した処理](Hybrid)
 - Asteria © 2026 aruiki, stemstudio.dev. macOS port © 2027 Daisuke Nishihama. Based on Mozc © 2010–2026 Google LLC. 本リポジトリのソースは [AGPL-3.0-only](LICENSE) です。各部品はそれぞれの使用条件に従います。第三者の表示とモデルのライセンスは入力アプリの Contents/Resources とその中の mitsume フォルダにあります。
 

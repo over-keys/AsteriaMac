@@ -72,10 +72,10 @@ index d20d0f2..63486a6 100644
  @property(readonly) BOOL active;
  // 文を開いていて、変換中の字があるか。
 diff --git a/src/mac/asteria_proofread.mm b/src/mac/asteria_proofread.mm
-index cee1aef..daf69ab 100644
+index 04e0206..122a24c 100644
 --- a/src/mac/asteria_proofread.mm
 +++ b/src/mac/asteria_proofread.mm
-@@ -124,6 +124,11 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -125,6 +125,11 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
                                                                : AsteriaProofreadWhole;
  }
 
@@ -87,29 +87,30 @@ index cee1aef..daf69ab 100644
  @implementation AsteriaProofread {
    __weak id<AsteriaProofreadHost> host_;
    id client_;
-@@ -144,6 +149,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -145,9 +150,12 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
    // 変換中にした字と、置いたはずの場所。
    std::string shown_;
    NSRange expected_;
-+  NSUInteger guardAttempts_;
 +  NSInteger initialLength_;
 +  BOOL pollingAI_;
 +  NSUInteger aiAttempts_;
    BOOL last_;  // 次の文は開かない
    BOOL checks_;  // はじめに開いた文で、ほかの字が消えていないかを、これから確かめる
+   NSTimeInterval checkDelay_;  // 次に確かめるまでの時間
  }
-@@ -163,6 +172,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+
+ @synthesize active = active_;
+@@ -165,6 +173,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
  - (void)stop {
    [NSObject cancelPreviousPerformRequestsWithTarget:self];
    active_ = NO;
 +  pollingAI_ = NO;
 +  aiAttempts_ = 0;
-+  guardAttempts_ = 0;
 +  initialLength_ = NSNotFound;
    opened_ = NO;
    checks_ = NO;
    last_ = NO;
-@@ -187,6 +200,91 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -189,6 +200,91 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
    }
  }
 
@@ -201,7 +202,7 @@ index cee1aef..daf69ab 100644
  #pragma mark 始める
 
  - (BOOL)start:(NSString *)text
-@@ -232,8 +330,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -234,8 +330,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
      SessionCommand command;
      command.set_type(SessionCommand::ASTERIA_FIND_MISTAKES);
      command.set_text(ToUtf8([text_ substringWithRange:NSMakeRange(at, end - at)]));
@@ -213,7 +214,7 @@ index cee1aef..daf69ab 100644
      Output output;
      if (![host_ asteriaProofreadSend:command precedingText:before output:&output] ||
          !output.has_asteria_proofread()) {
-@@ -291,6 +390,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -293,6 +390,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
  }
 
  - (void)beforeKey {
@@ -224,7 +225,7 @@ index cee1aef..daf69ab 100644
    if (!active_) {
      return;
    }
-@@ -345,13 +448,15 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -347,13 +448,15 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
    command.set_text(ToUtf8(sentence.text));
    Output output;
    if (![host_ asteriaProofreadSend:command
@@ -242,7 +243,7 @@ index cee1aef..daf69ab 100644
      // 開いただけで字が変わるなら、見せない。
      LOG(ERROR) << "The opened sentence is different from the written one.";
      SessionCommand revert;
-@@ -383,6 +488,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+@@ -385,6 +488,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
    open_ = sentence;
    opened_ = YES;
    checks_ = openedCount_++ == 0 && place_ == AsteriaProofreadSentences;
@@ -251,44 +252,46 @@ index cee1aef..daf69ab 100644
 +  }
    [host_ asteriaProofreadShow:output at:replaced client:client_];
    if (checks_) {
-     [self performSelector:@selector(checkOthers)
-@@ -396,15 +504,28 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+     checkDelay_ = kCheckDelay;
+@@ -416,6 +522,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
  // 場所の指定を無視するアプリでは、選んでいた文章の全部が、開いた言葉だけに置き換わる。そうなっていたら、元に戻して終わる。
+ // 書き換えるのが遅いアプリで、変換中の字がまだ届いていなければ、何も決めない(checks_ は YES のまま)。
  - (void)checkOthers {
-   [NSObject cancelPreviousPerformRequestsWithTarget:self];
--  if (!std::exchange(checks_, NO) || !opened_) {
-+  if (!std::exchange(checks_, NO) || !opened_ || ![host_ hybridCanReadClient:client_] ||
-+      selection_.length <= expected_.length) {
++  if (![host_ hybridCanReadClient:client_]) {
++    checks_ = NO;
++    return;
++  }
+   if (!checks_ || !opened_) {
      return;
    }
-+  // An IMK client may not publish its marked range in the first 50 ms.
-+  // Bound retries and cancel them on stop, a committed edit or focus loss.
-   const NSRange marked = [client_ markedRange];
-   if (marked.location != selection_.location || marked.length != expected_.length) {
-+    if (++guardAttempts_ < 20) {
-+      checks_ = YES;
-+      [self performSelector:@selector(checkOthers) withObject:nil afterDelay:kCheckDelay
-+                    inModes:@[ NSRunLoopCommonModes ]];
-+    }
-     return;
+@@ -442,13 +552,21 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+   if (now == nil) {
+     // 文が消えて文書が短くなると、前の長さでは読めないアプリがある。変換中の字のすぐ後ろで文書が終わっていれば、消えている。
+     const NSRange range = NSMakeRange(selection_.location, [shown length]);
+-    if ([client_ length] == static_cast<NSInteger>(NSMaxRange(range))) {
++    if ([(id<HybridDocumentLength>)client_ length] == static_cast<NSInteger>(NSMaxRange(range))) {
+       now = Read(client_, range);
+     }
    }
--  NSString *now = [[client_ attributedSubstringFromRange:selection_] string];
--  if (now == nil || [now isEqualToString:text_]) {
-+  // NSTextView can report the selection's start even after correctly
-+  // replacing a subrange. Only repair the exact truncation we caused,
-+  // never a different edit that happened during the retry interval.
-+  const NSInteger lost = static_cast<NSInteger>(selection_.length - marked.length);
-+  if (initialLength_ == NSNotFound || initialLength_ < lost ||
-+      [(id<HybridDocumentLength>)client_ length] != initialLength_ - lost ||
-+      ![Read(client_, marked) isEqualToString:ToNSString(shown_)]) {
-     return;
+   if (![now hasPrefix:shown]) {
+     return;  // 読めないか、前の候補のまま
    }
++  // Avoid restoring over an unrelated edit during a delayed IMK response.
++  // An application that ignored the range replaced the complete selection.
++  if (initialLength_ != NSNotFound && initialLength_ >= static_cast<NSInteger>(selection_.length)) {
++    const NSInteger current = [(id<HybridDocumentLength>)client_ length];
++    const NSInteger truncated = initialLength_ - static_cast<NSInteger>(selection_.length)
++                                + static_cast<NSInteger>(marked.length);
++    if (current != NSNotFound && current != truncated) return;
++  }
    LOG(ERROR) << "The application ignored the replacement range.";
+   NSString *text = text_;
+   id client = client_;
 diff --git a/src/mac/asteria_proofread_test.mm b/src/mac/asteria_proofread_test.mm
-index 1f88783..09fb305 100644
+index a6e32eb..25cdfdd 100644
 --- a/src/mac/asteria_proofread_test.mm
 +++ b/src/mac/asteria_proofread_test.mm
-@@ -191,6 +191,16 @@ class AsteriaProofreadTest : public testing::TestWithTempUserProfile {
+@@ -220,6 +220,16 @@ class AsteriaProofreadTest : public testing::TestWithTempUserProfile {
          .WillByDefault([this](const commands::SessionCommand &command,
                                const commands::Context &context, commands::Output *output) {
            sent_.push_back(command.type());
@@ -305,7 +308,7 @@ index 1f88783..09fb305 100644
            commands::Input input;
            input.set_type(commands::Input::SEND_COMMAND);
            *input.mutable_command() = command;
-@@ -290,6 +300,7 @@ class AsteriaProofreadTest : public testing::TestWithTempUserProfile {
+@@ -319,6 +329,7 @@ class AsteriaProofreadTest : public testing::TestWithTempUserProfile {
    }
 
    std::unique_ptr<SessionHandler> handler_;
@@ -313,7 +316,7 @@ index 1f88783..09fb305 100644
    uint64_t id_ = 0;
    ProofreadClient *client_;
    MozcImkInputController *controller_;
-@@ -734,6 +745,55 @@ TEST_F(AsteriaProofreadTest, RestoresTheTextWhenTheAppIgnoresTheRange) {
+@@ -840,6 +851,55 @@ TEST_F(AsteriaProofreadTest, DoesNotRestoreTheTextInASlowApp) {
    }
  }
 
@@ -325,7 +328,7 @@ index 1f88783..09fb305 100644
 +  Wait(0.16);
 +  EXPECT_EQ(Marked(), "来れる");
 +  client_.hidesMarkedRange = NO;
-+  Wait(0.16);
++  Wait(0.60);
 +  EXPECT_EQ(Document(), "前。明日は来れる。汚名挽回だ。後。");
 +  EXPECT_EQ(Marked(), "");
 +  EXPECT_EQ(Notice(), "このアプリでは校正できないので、元に戻しました");

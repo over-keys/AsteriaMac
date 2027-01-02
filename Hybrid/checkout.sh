@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root="$PWD/.build"
 up="$root/asteria"
 tree="$root/mozc"
-rev=3e643643ac736e35b0193ea0aaf37fb8c855283b
+rev=7546f12bf86f7bc7ebb5fc2398f95af28c27c32c
 if [ ! -e "$up" ]; then
   git init -q "$up"
   git -C "$up" remote add origin https://github.com/aruiki/Asteria-Japanese-IME.git
