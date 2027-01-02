@@ -47,6 +47,26 @@ def patch(src):
     assert assertions == [line for line in text.splitlines() if 'EXPECT_' in line or 'ASSERT_' in line]
     path.write_text(text)
 
+    # The first AppKit event on a newly booted runner can consume the full
+    # 80 ms before the run loop dispatches openNext. Wait for an observable
+    # response, never a particular expected spelling. The delay-specific
+    # tests drive reconversionClicked: directly and retain their own clocks.
+    proof = src / "mac/asteria_proofread_test.mm"
+    old = """  void Start() {
+    [controller_ reconversionClicked:nil];
+    Wait();
+  }"""
+    new = """  void Start() {
+    [controller_ reconversionClicked:nil];
+    Wait();
+    for (int i = 0; i < 100 && Marked().empty() && Notice().empty(); ++i) {
+      Wait(0.02);
+    }
+  }"""
+    text = proof.read_text()
+    assert text.count(old) == 1
+    proof.write_text(text.replace(old, new))
+
 
 if __name__ == "__main__":
     patch(Path(sys.argv[1]))
