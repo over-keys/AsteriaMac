@@ -8,8 +8,7 @@ permissions:
   contents: read
 jobs:
   qt:
-    if: false
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -49,12 +48,28 @@ jobs:
           key: m2-lexicon-v1-${{ hashFiles('Hybrid/lexicon.sh', 'Hybrid/checkout.sh') }}
       - run: bash Hybrid/lexicon.sh
         if: steps.dict.outputs.cache-hit != 'true'
-  core:
-    needs: lexicon
+  data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v5
+        id: data
+        with:
+          path: AsteriaData
+          key: m2-models-v1-${{ hashFiles('Tools/assets.py') }}
+      - if: steps.data.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends msitools
+          python3 Tools/assets.py AsteriaData
+          (cd AsteriaData && find . -type f -print0 | sort -z | xargs -0 sha256sum) > data.sha256
+          mv data.sha256 AsteriaData/
+  runtime:
     runs-on: macos-26
-    timeout-minutes: 80
-    env:
-      USE_BAZEL_VERSION: 9.0.2
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,23 +78,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: bash Hybrid/checkout.sh
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache@v5
+        id: runtime
         with:
-          path: |
-            .build/mozc/src/data/kotori
-            .build/mozc/src/data/single_kanji
-          key: m2-lexicon-v1-${{ hashFiles('Hybrid/lexicon.sh', 'Hybrid/checkout.sh') }}
-          fail-on-cache-miss: true
-      - name: Prepare upstream Mozc build
+          path: .build/asteria/target/mac/runtime
+          key: mac-runtime-v1-${{ hashFiles('Hybrid/checkout.sh','Hybrid/light.py','Tools/mitsume.sh','Hybrid/runtime.sh') }}
+      - if: steps.runtime.outputs.cache-hit != 'true'
         run: |
-          command -v bazelisk || brew install bazelisk
-          cd .build/asteria
-          bash mozc/tools/mac/make_icons.sh "$PWD/../mozc/src"
-          python3 mozc/tools/set_msi_version.py ../mozc/src/version.bzl --version-file mozc/VERSION
-          cd ../mozc/src
-          bazelisk test --config release_build --define=asteria_name_lexicon=true --disk_cache="$HOME/m2-bazel" --test_output=errors //session:session_test //engine:engine_converter_test
-      - uses: actions/cache/save@v5
-        if: always()
-        with:
-          path: ~/m2-bazel
-          key: m2-bazel-v1-${{ github.run_id }}
+          rustup toolchain install stable --profile minimal --component rust-docs
+          rustup default stable
+          rustup component add rust-docs
+          bash Hybrid/runtime.sh
