@@ -16,7 +16,12 @@ for script in warm proof menu; do
 done
 python3 -B Hybrid/timing.py "$src"
 python3 -B Hybrid/package.py "$src"
+for script in ranges guard models; do
+  python3 -B "Hybrid/$script.py" "$src"
+done
 python3 -B Hybrid/test_warm.py
+python3 -B Hybrid/test_models.py "$src"
+python3 -B Hybrid/test_package.py "$src"
 bash "$up/mozc/tools/mac/make_icons.sh" "$src"
 python3 "$up/mozc/tools/set_msi_version.py" "$src/version.bzl" --version-file "$up/mozc/VERSION"
 for p in "$src"/mac/{Japanese,English}.lproj/Config.xib; do

@@ -3,10 +3,15 @@
 """Keep the preview independent of Asteria, AsteriaMac and stock Mozc."""
 from pathlib import Path
 import plistlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 
 APP = "AsteriaPreview"
+VERSION = Path(__file__).with_name("VERSION").read_text().strip()
+if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION):
+    raise ValueError("Invalid preview version")
+TITLE = f"Asteria Mac {VERSION} Preview"
 DOMAIN = "org.asteriamac.preview"
 BUNDLE = f"{DOMAIN}.inputmethod.{APP}"
 EXTRA = ("libmitsume_ggml.dylib", "mitsume/model.safetensors", "mitsume/lexicon.dict",
@@ -19,6 +24,47 @@ def edit(p, old, new):
     if old not in s:
         raise ValueError(f"unexpected source {p}: missing {old}")
     p.write_text(s.replace(old, new))
+
+
+def fix_uninstaller(path):
+    # An OSStatus is nonzero on failure. Do not let an error become true
+    # or pass an invalid AuthorizationRef to a later privileged operation.
+    edit(path, '''  if (status != errAuthorizationSuccess) {
+    return status;
+  }
+
+  AuthorizationItem *newItem = new AuthorizationItem();
+  if (!newItem) {''', '''  if (status != errAuthorizationSuccess) {''')
+    edit(path, "GetPrevilegeRights", "GetPrivilegeRights")
+    edit(path, '''  mozc::MacUtil::RemovePrelauncherLoginItem();
+
+  AuthorizationRef auth;''', '''  AuthorizationRef auth = nullptr;''')
+    edit(path, '''    AuthorizationFree(auth, kAuthorizationFlagDefaults);
+    return;
+  }
+#ifdef GOOGLE_JAPANESE_INPUT_BUILD''', '''    if (auth != nullptr) AuthorizationFree(auth, kAuthorizationFlagDefaults);
+    return;
+  }
+  mozc::MacUtil::RemovePrelauncherLoginItem();
+#ifdef GOOGLE_JAPANESE_INPUT_BUILD''')
+
+
+def show_version(src):
+    # Keep the upstream version in IPC, package receipts and diagnostics.
+    ui = src / 'gui/asteria_mac/settings_ui'
+    edit(ui/'SettingsItems.swift', 'id: "version", title: "Asteria 日本語入力"',
+         f'id: "version", title: "{TITLE}"')
+    edit(ui/'SettingsRows.swift', r'Text("バージョン \(model.state.env["version"]',
+         r'Text("本家 Asteria \(model.state.env["version"]')
+    edit(ui/'SettingsWindow.swift', 'Asteria 日本語入力について', f'{TITLE} について')
+    edit(ui/'SettingsModelTest.swift', '  func testSavesOnlyWhatChanged() {',
+         '''  func testPreviewVersion() {
+    XCTAssertEqual(item("version").title, "''' + TITLE + '''")
+  }
+
+  func testSavesOnlyWhatChanged() {''')
+    edit(src/'mac/Japanese.lproj/Config.xib', 'title="Asteria について"', f'title="{TITLE} について"')
+    edit(src/'mac/English.lproj/Config.xib', 'title="About Asteria"', f'title="About {TITLE}"')
 
 
 def patch(src):
@@ -98,6 +144,8 @@ def patch(src):
     assert 'rm -Rf' not in (installer/'preflight_template.sh').read_text()
     # Keep the parent folders if the user placed additional files there.
     uninstaller = mac/'Uninstaller/Uninstaller.mm'
+    fix_uninstaller(uninstaller)
+    show_version(src)
     edit(uninstaller, f'"/Applications/{APP}",',
          ',\n      '.join(f'"/Applications/{APP}/{path}"' for path in
                            ('ConfigDialog.app', 'DictionaryTool.app', '.localized/en.strings',

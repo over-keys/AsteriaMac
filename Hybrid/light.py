@@ -37,6 +37,52 @@ def patch(upstream, src):
     }
     let engine = match model_dir {''')
 
+    # The idle GPU worker can accept conversion jobs even with its scorer
+    # unloaded. Expose residency separately so the first job can still wake it.
+    worker = upstream / "crates/asteria-engine/src/worker.rs"
+    replace(worker, "    status: Arc<Mutex<EngineStatus>>,",
+            """    status: Arc<Mutex<EngineStatus>>,
+    scorer_cold: Arc<AtomicBool>,""")
+    replace(worker, "        let shared = Arc::clone(&status);",
+            """        let shared = Arc::clone(&status);
+        let scorer_cold = Arc::new(AtomicBool::new(false));
+        let cold = Arc::clone(&scorer_cold);""")
+    replace(worker, "            set(EngineStatus::Ready);",
+            """            cold.store(managed.is_some() && !engine.has_scorer(), Ordering::Release);
+            set(EngineStatus::Ready);""")
+    replace(worker, "serve_managed(&mut engine, managed, prewarm, &rx, &gen)",
+            "serve_managed(&mut engine, managed, prewarm, &rx, &gen, &cold)")
+    replace(worker, "            status,\n            pending_idle_unload,",
+            "            status,\n            scorer_cold,\n            pending_idle_unload,")
+    replace(worker, "    pub fn status(&self) -> EngineStatus {",
+            """    pub fn scorer_cold(&self) -> bool {
+        self.scorer_cold.load(Ordering::Acquire)
+    }
+
+    pub fn status(&self) -> EngineStatus {""")
+    replace(worker, "    generations: &Generation,\n) -> Result<(), String> {",
+            "    generations: &Generation,\n    cold: &AtomicBool,\n) -> Result<(), String> {")
+    replace(worker, "        let wait_timeout = managed.as_ref().and_then(|m| {",
+            """        // Refresh after every job, including failures, proofreading and idle setting changes.
+        cold.store(managed.is_some() && !engine.has_scorer(), Ordering::Release);
+        let wait_timeout = managed.as_ref().and_then(|m| {""")
+    for spaces in (20, 28):
+        indent = " " * spaces
+        replace(worker, "\n" + indent + "engine.drop_scorer();",
+                "\n" + indent + "cold.store(true, Ordering::Release);\n" + indent + "engine.drop_scorer();")
+    replace(upstream / "crates/asteria-engine-ffi/src/lib.rs",
+            '#[no_mangle]\npub extern "C" fn asteria_engine_abi_version() -> u32 {',
+            '''/// # Safety
+/// The engine must be null or a live handle returned by asteria_engine_open.
+#[no_mangle]
+pub unsafe extern "C" fn asteria_engine_scorer_cold(engine: *const AsteriaEngine) -> c_int {
+    // SAFETY: the caller holds the slot lock while reading the atomic flag.
+    if !engine.is_null() && unsafe { &*engine }.handle.scorer_cold() { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "C" fn asteria_engine_abi_version() -> u32 {''')
+
     rw = src / "rewriter"
     lm = rw / "lm_rewriter.cc"
     replace(lm, 'FileUtil::JoinPath(runtime, "mitsume_ggml.dll")',

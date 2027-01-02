@@ -1,0 +1,268 @@
+diff --git a/src/mac/asteria_proofread_test.mm b/src/mac/asteria_proofread_test.mm
+index e6fb774..e84db57 100644
+--- a/src/mac/asteria_proofread_test.mm
++++ b/src/mac/asteria_proofread_test.mm
+@@ -930,6 +930,17 @@ TEST_F(AsteriaProofreadTest, DoesNotStart) {
+   EXPECT_FALSE(Sent(commands::SessionCommand::ASTERIA_FIND_MISTAKES));
+ }
+
++TEST_F(AsteriaProofreadTest, HybridReconversionRejectsTruncatedSelection) {
++  Write(@"前。", @"天気が良い。", @"後。");
++  client_.readLimit = 2;
++  [controller_ reconversionClicked:nil];
++  [controller_ commitComposition:client_];
++  EXPECT_TRUE(sent_.empty());
++  EXPECT_EQ(Document(), "前。天気が良い。後。");
++  EXPECT_EQ(Marked(), "");
++  EXPECT_EQ(controller_.replacementRange.location, NSNotFound);
++}
++
+ TEST_F(AsteriaProofreadTest, DoesNotStartWithPartOfTheText) {
+   id<AsteriaProofreadHost> host = controller_;
+   AsteriaProofread *proofread = [[AsteriaProofread alloc] initWithHost:host];
+diff --git a/src/mac/mozc_imk_input_controller.h b/src/mac/mozc_imk_input_controller.h
+index 6543683..e0b4294 100644
+--- a/src/mac/mozc_imk_input_controller.h
++++ b/src/mac/mozc_imk_input_controller.h
+@@ -91,6 +91,10 @@
+
+   NSRange replacementRange_;
+
++  // Retain only the most recent non-sensitive commit in this input field.
++  NSString *hybridCommit_;
++  NSUInteger hybridCaret_;
++
+   /** |lastKeyDownTime_| and |lastKeyCode_| are used to handle double tapping. */
+   NSTimeInterval lastKeyDownTime_;
+   uint16_t lastKeyCode_;
+diff --git a/src/mac/mozc_imk_input_controller.mm b/src/mac/mozc_imk_input_controller.mm
+index 92af983..c041842 100644
+--- a/src/mac/mozc_imk_input_controller.mm
++++ b/src/mac/mozc_imk_input_controller.mm
+@@ -276,6 +276,20 @@ bool CanSelectedRange(absl::string_view bundle_id) {
+   return is_supported;
+ }
+
++// A client may return a prefix (or throw) when it cannot serve the full range.
++NSString *HybridRead(id<IMKTextInput> client, NSRange range) {
++  if (range.location >= NSNotFound || range.length == 0 ||
++      range.length > NSNotFound - range.location) {
++    return nil;
++  }
++  @try {
++    NSString *text = [[client attributedSubstringFromRange:range] string];
++    return [text length] == range.length ? [text copy] : nil;
++  } @catch (NSException *exception) {
++    return nil;
++  }
++}
++
+ bool CanDisplayModeSwitch(absl::string_view bundle_id) {
+   // Do not call selectInputMode: method for the following
+   // applications because it could cause some unexpected behavior.
+@@ -515,6 +529,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ - (void)deactivateServer:(id)sender {
+   [self asteriaFinishCommitBeforeLeaving:sender];
+   [self asteriaEndProofread:sender returned:NO];
++  hybridCommit_ = nil;
+   // Asteria: 離れた入力欄に、後から届いた答えを書かない。間違いの点線も、ほかのアプリの上に残さない。
+   [self asteriaCancelRefresh];
+   [self asteriaUpdateMarks:nullptr];
+@@ -690,7 +705,17 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     return;
+   }
+
+-  [sender insertText:[NSString stringWithUTF8String:text] replacementRange:replacementRange_];
++  NSString *committed = [NSString stringWithUTF8String:text];
++  hybridCommit_ = nil;
++  [sender insertText:committed replacementRange:replacementRange_];
++  if ([committed length] > 0 && CanSelectedRange(clientBundle_) && !asteriaIsSecureInput_() &&
++      !asteriaProofread_.active) {
++    const NSRange caret = [sender selectedRange];
++    if (caret.length == 0 && caret.location < NSNotFound && caret.location >= [committed length]) {
++      hybridCommit_ = committed;
++      hybridCaret_ = caret.location;
++    }
++  }
+   replacementRange_ = NSMakeRange(NSNotFound, 0);
+   asteriaReplacedAt_ = NSNotFound;
+ }
+@@ -733,21 +758,37 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     return;
+   }
+
+-  if (!sending_command.has_text()) {
+-    NSString *text = [[sender attributedSubstringFromRange:selectedRange] string];
+-    if (!text) {
++  // A failed proofread may fall through to ordinary reconversion. Both require
++  // the entire selection, including when the command itself supplies text.
++  NSString *text = HybridRead(sender, selectedRange);
++  const char *utf8 = [text UTF8String];
++  if (!utf8 || ![[NSString stringWithUTF8String:utf8] isEqualToString:text] ||
++      !NSEqualRanges([sender selectedRange], selectedRange)) {
++    return;
++  }
++  if (sending_command.has_text()) {
++    if (sending_command.text() != utf8) {
+       return;
+     }
+-    // Asteria: 間違いのある文章なら、選び直しの代わりに校正をする(docs/adr/0110)。
++  } else {
+     if ([self asteriaStartProofread:text at:selectedRange client:sender]) {
+       return;
+     }
+-    sending_command.set_text([text UTF8String]);
++    sending_command.set_text(utf8);
+   }
+
+-  if ([self asteriaSendCommand:sending_command output:&output]) {
++  if ([self asteriaSendCommand:sending_command output:&output] && output.consumed() &&
++      output.preedit().segment_size() > 0) {
++    // The selection and its contents can change during the server round trip.
++    if (!NSEqualRanges([sender selectedRange], selectedRange) ||
++        ![text isEqualToString:HybridRead(sender, selectedRange)] ||
++        !NSEqualRanges([sender selectedRange], selectedRange)) {
++      [self asteriaForgetComposition];
++      return;
++    }
+     replacementRange_ = selectedRange;
+     [self processOutput:&output client:sender];
++    replacementRange_ = NSMakeRange(NSNotFound, 0);
+   }
+ }
+
+@@ -793,35 +834,42 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     [self openLink:[NSURL URLWithString:url]];
+   }
+
+-  if (output->has_result()) {
+-    [self commitText:output->result().value().c_str() client:sender];
++  if (output->has_deletion_range()) {
++    // Mozc counts Unicode scalars. Cocoa ranges count UTF-16 code units.
++    // Accept only an undo of the exact commit still under the original caret.
++    const auto &deletion = output->deletion_range();
++    NSString *text = hybridCommit_;
++    hybridCommit_ = nil;
++    const NSUInteger units = [text length];
++    const NSUInteger scalars = [text lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] / 4;
++    if (!CanSelectedRange(clientBundle_) || asteriaIsSecureInput_() ||
++        [composedString_ length] != 0 || replacementRange_.location != NSNotFound ||
++        output->has_result() || output->preedit().segment_size() == 0 ||
++        deletion.length() <= 0 || deletion.offset() != -deletion.length() ||
++        static_cast<NSUInteger>(deletion.length()) != scalars || units > hybridCaret_) {
++      [self asteriaForgetComposition];
++      return;
++    }
++    const NSRange caret = NSMakeRange(hybridCaret_, 0);
++    const NSRange range = NSMakeRange(hybridCaret_ - units, units);
++    if (!NSEqualRanges([sender selectedRange], caret) ||
++        ![text isEqualToString:HybridRead(sender, range)] ||
++        !NSEqualRanges([sender selectedRange], caret)) {
++      [self asteriaForgetComposition];
++      return;
++    }
++    replacementRange_ = range;
+   }
+
+-  // Handles deletion range.  We do not even handle it for some
+-  // applications to prevent application crashes.
+-  if (output->has_deletion_range() && CanSelectedRange(clientBundle_)) {
+-    if ([composedString_ length] == 0 && replacementRange_.location == NSNotFound) {
+-      NSRange selectedRange = [sender selectedRange];
+-      const mozc::commands::DeletionRange &deletion_range = output->deletion_range();
+-      if (selectedRange.location != NSNotFound || selectedRange.length != NSNotFound ||
+-          selectedRange.location + deletion_range.offset() > 0) {
+-        // The offset is a negative value.  See protocol/commands.proto for
+-        // the details.
+-        selectedRange.location += deletion_range.offset();
+-        selectedRange.length += deletion_range.length();
+-        replacementRange_ = selectedRange;
+-      }
+-    } else {
+-      // We have to consider the case that there is already
+-      // composition and/or we already set the position of the
+-      // composition by replacementRange_.  We do nothing here at this
+-      // time because we already found that it will involve several
+-      // buggy behaviors with Carbon apps and MS Office.
+-      // TODO(mukai): find the right behavior.
+-    }
++  if (output->has_result()) {
++    [self commitText:output->result().value().c_str() client:sender];
+   }
+
+   [self updateComposedString:&(output->preedit())];
++  if (output->has_deletion_range()) {
++    // Subsequent candidate updates replace the marked text, not the original range.
++    replacementRange_ = NSMakeRange(NSNotFound, 0);
++  }
+   [self updateCandidates:output];
+   [asteriaProofread_ afterOutput:*asteriaWhole];
+
+diff --git a/src/mac/mozc_imk_input_controller_test.mm b/src/mac/mozc_imk_input_controller_test.mm
+index 3e2136a..c541b56 100644
+--- a/src/mac/mozc_imk_input_controller_test.mm
++++ b/src/mac/mozc_imk_input_controller_test.mm
+@@ -133,6 +133,7 @@
+ @property(readwrite, assign, nonatomic) NSRange markedRange;
+ /** Asteria: 範囲ごとの、画面の上の四角を答えるアプリ。なければ例外を投げる。 */
+ @property(readwrite, copy) NSRect (^rectAt)(NSRange range, NSRange *actual);
++@property(nonatomic, assign) NSRange hybridReplacement;
+ @property(readonly) NSRange lastReadRange;
+ @property(readwrite, assign) NSTimeInterval readDelay;
+ @property(readwrite, weak) NSString *bundleIdentifier;
+@@ -238,6 +239,7 @@
+        selectionRange:(NSRange)selectionRange
+      replacementRange:(NSRange)replacementRange {
+   counters_["setMarkedText:"]++;
++  self.hybridReplacement = replacementRange;
+   const NSUInteger length = [string length];
+   markedRange_ = length > 0 ? NSMakeRange(10, length) : NSMakeRange(NSNotFound, 0);
+ }
+@@ -1103,6 +1105,47 @@ commands::Output AsteriaCommitted(const std::string &text) {
+   return output;
+ }
+
++TEST_F(MozcImkInputControllerTest, HybridUndoReplacesExactUTF16CommitOnce) {
++  for (NSString *text in @[ @"田中", @"𠮷田", @"😃", @"は\u3099" ]) {
++    NSString *document = [@"前。" stringByAppendingString:text];
++    [mock_client_ setAttributedString:[[NSAttributedString alloc] initWithString:document]];
++    mock_client_.expectedRange = NSMakeRange(document.length, 0);
++    [controller_ commitText:text.UTF8String client:mock_client_];
++    const int count = Util::CharsLen(text.UTF8String);
++    auto undo = AsteriaComposing("よみ", 0);
++    undo.mutable_deletion_range()->set_offset(-count);
++    undo.mutable_deletion_range()->set_length(count);
++    [controller_ processOutput:&undo client:mock_client_];
++    EXPECT_TRUE(NSEqualRanges(mock_client_.hybridReplacement, NSMakeRange(2, text.length)));
++    EXPECT_EQ(controller_.replacementRange.location, NSNotFound);
++    [controller_ updateComposedString:nullptr];
++  }
++}
++
++TEST_F(MozcImkInputControllerTest, HybridUndoRefusesStaleOrInvalidRanges) {
++  [mock_client_ setAttributedString:[[NSAttributedString alloc] initWithString:@"田中田中"]];
++  auto undo = AsteriaComposing("たなか", 0);
++  undo.mutable_deletion_range()->set_offset(-2);
++  undo.mutable_deletion_range()->set_length(2);
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(
++      Type(commands::SessionCommand::REVERT), _, NotNull())).Times(6).WillRepeatedly(Return(true));
++  for (const auto &changed : {NSMakeRange(2, 0), NSMakeRange(1, 0),
++                              NSMakeRange(NSNotFound, 0), NSMakeRange(4, 1)}) {
++    mock_client_.expectedRange = NSMakeRange(4, 0);
++    [controller_ commitText:"田中" client:mock_client_];
++    mock_client_.expectedRange = changed;
++    [controller_ processOutput:&undo client:mock_client_];
++  }
++  mock_client_.expectedRange = NSMakeRange(4, 0);
++  [controller_ commitText:"山田" client:mock_client_];
++  [controller_ processOutput:&undo client:mock_client_];
++  [controller_ commitText:"田中" client:mock_client_];
++  undo.mutable_deletion_range()->set_offset(1);
++  [controller_ processOutput:&undo client:mock_client_];
++  EXPECT_EQ([mock_client_ getCounter:"setMarkedText:"], 0);
++  EXPECT_EQ(controller_.replacementRange.location, NSNotFound);
++}
++
+ void AsteriaRunFor(NSTimeInterval seconds) {
+   [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+ }

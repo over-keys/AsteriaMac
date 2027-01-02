@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == arm64 ]]
-pkg=AsteriaMac-0.3.0-preview-arm64.pkg
+pkg=AsteriaMac-$(cat Hybrid/VERSION)-preview-arm64.pkg
 app="/Library/Input Methods/AsteriaPreview.app"
 resources="$app/Contents/Resources"
 models="/Library/Application Support/AsteriaPreview/Models"

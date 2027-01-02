@@ -47,6 +47,8 @@ def check(resources, models):
             time.sleep(0.05)
         if status(engine) != 1:
             raise RuntimeError("Mitsume was not ready within 120 seconds")
+        if bind("scorer_cold", integer, pointer)(engine) != 0:
+            raise RuntimeError("Loaded Mitsume scorer incorrectly reported as idle")
         ready = time.monotonic()
         rc = choose(engine, None, 0, "にほんご".encode(), b"", b"", None, 0, 30000, ct.byref(result))
         if rc != 0 or not result or count(result) == 0:

@@ -1,5 +1,6 @@
-Asteria Mac 0.3.0 Preview  ·  Apple Silicon
+Asteria Mac 0.3.1 Preview  ·  Apple Silicon
 本家の macOS 対応をもとにした非公式試験版です。
+0.3.0 からの更新は、別の入力ソースに切り替えてから上書きインストールしてください。
 
 1. ZIP を展開し、同じフォルダで shasum -a 256 -c *.pkg.sha256 を実行します。
 2. pkg を開いてインストールします。Developer ID 署名と公証はありません。
@@ -8,6 +9,7 @@ Asteria Mac 0.3.0 Preview  ·  Apple Silicon
    初期設定は高精度です。Metal が使えない環境では軽量で動きます。
 5. 入力メニューの「設定…」には AI 起動中の辞書変換、思考時間、キー操作などがあります。
 
+Word と Excel では、クラッシュを避けるため選択した文章の再変換と AI 校正は無効です。
 本家 Asteria、Asteria Mac 0.2.0 の設定や学習履歴は引き継ぎません。
 削除する際は入力ソースを外し、アプリケーションの AsteriaPreview フォルダの
 UninstallAsteriaPreview.app を使います。設定と学習履歴は残ります。

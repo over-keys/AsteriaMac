@@ -1,14 +1,22 @@
-# Asteria Mac 0.3.0 Preview
+# Asteria Mac 0.3.1 Preview
 
 Apple Silicon 向けの非公式試験版です。[本家の macOS 対応 PR #537](https://github.com/aruiki/Asteria-Japanese-IME/pull/537) の Mozc 入力部、候補ウィンドウ、SwiftUI の設定画面と、Asteria Mac の軽量モデル、起動時の辞書変換、選択した文の AI 校正を組み合わせています。対象は M2 を含む Apple Silicon、macOS 13 以降です。
 
+## 0.3.1 の変更点
+
+アプリが選択範囲の一部しか返さないときは再変換を中止します。確定の取り消しでは、絵文字や「𠮷」を含めて直前の確定文字とカーソル位置を照合します。校正の開始直後に Return や Esc を押したときは、アプリが置換位置を反映するまで確定を待ちます。
+
+高精度と軽量を続けて切り替えたときは最後に選んだモデルを使います。メモリ解放後の再読み込み時にも、準備中の辞書変換設定を反映します。設定の「一般」で試験版と本家の両方のバージョンを確認できます。アンインストール時に認証を取り消した場合は、自動起動の設定を変更しません。
+
 ## 試す
 
-1. GitHub にログインし、[統合版のビルド一覧](https://github.com/over-keys/AsteriaMac/actions?query=branch%3Afeature%2Fm2-hybrid) で成功した実行を開き、Artifacts の **AsteriaMac-0.3.0-preview-arm64** をダウンロードします。保存期間は 7 日間です。
+1. GitHub にログインし、[統合版のビルド一覧](https://github.com/over-keys/AsteriaMac/actions?query=branch%3Afeature%2Fm2-hybrid) で成功した実行を開き、Artifacts の **AsteriaMac-0.3.1-preview-arm64** をダウンロードします。保存期間は 7 日間です。
 2. ZIP を展開し、同じフォルダで `shasum -a 256 -c *.pkg.sha256` を実行します。一致したら同梱の pkg を開きます。アプリはアドホック署名です。インストーラーは Developer ID 未署名・未公証のため、macOS が開くのを止める場合があります。
 3. ログアウトしてログインし直し、入力メニューで「ひらがな (Asteria Preview)」を選びます。表示されない場合は「システム設定」→「キーボード」→「入力ソース」の「編集…」→「＋」→「日本語」から追加します。
 
-本家と [Asteria Mac 0.2.0](https://github.com/over-keys/AsteriaMac/tree/main) とはアプリ、モデルの置き場所、設定、学習履歴が別です。自動で移行しません。試用を終えるときは入力ソースから試験版を外し、入力を切り替えた上で、アプリケーションの AsteriaPreview フォルダにある UninstallAsteriaPreview.app を使います。個人の設定と学習履歴は残ります。
+0.3.0 からは、入力を別の入力ソースに切り替えてから上書きインストールします。設定と学習履歴は共通です。本家と [Asteria Mac 0.2.0](https://github.com/over-keys/AsteriaMac/tree/main) とはアプリ、モデルの置き場所、設定、学習履歴が別です。自動で移行しません。試用を終えるときは入力ソースから試験版を外し、入力を切り替えた上で、アプリケーションの AsteriaPreview フォルダにある UninstallAsteriaPreview.app を使います。個人の設定と学習履歴は残ります。
+
+Word と Excel では、アプリのクラッシュを避けるため、選択した文章の再変換と AI 校正は無効です。通常の入力と変換は使えます。
 
 ## M2 での使い分け
 

@@ -19,6 +19,15 @@ MENU = r'''- (BOOL)hybridCanChangeOptions {
 - (NSMenu *)menu {
   // The native XIB is unavailable in a controller test.
   if (!menu_) menu_ = [[NSMenu alloc] initWithTitle:@"Asteria"];
+  // Match Mozc's client exclusions without querying the application's selection.
+  // The command handlers also validate the client when an action is invoked.
+  menu_.autoenablesItems = NO;
+  for (NSMenuItem *item in menu_.itemArray) {
+    if (item.action == @selector(reconversionClicked:) ||
+        item.action == @selector(hybridProofreadClicked:)) {
+      item.enabled = CanSelectedRange(clientBundle_) && !asteriaProofread_.active;
+    }
+  }
   NSMenu *options = [menu_ itemWithTag:8600].submenu;
   if (!options) {
     const BOOL ja = [NSBundle.mainBundle.preferredLocalizations.firstObject hasPrefix:@"ja"] ||
@@ -89,7 +98,22 @@ MENU = r'''- (BOOL)hybridCanChangeOptions {
 - (IBAction)hybridMultiType:(id)sender { [self hybridChangeOption:8604]; }'''
 
 
-TESTS = r'''TEST_F(MozcImkInputControllerTest, HybridOptionsSaveFreshSettings) {
+TESTS = r'''TEST_F(MozcImkInputControllerTest, HybridSelectionMenuRespectsClientExclusions) {
+  for (NSString *app in @[ @"com.microsoft.Word", @"com.microsoft.Excel", @"com.apple.TextEdit" ]) {
+    ResetClientBundleIdentifier(app);
+    NSMenu *menu = [controller_ menu];
+    NSMenuItem *again = [menu addItemWithTitle:@"R" action:@selector(reconversionClicked:)
+                                keyEquivalent:@""];
+    NSMenuItem *proof = [menu addItemWithTitle:@"P" action:@selector(hybridProofreadClicked:)
+                                keyEquivalent:@""];
+    [controller_ menu];
+    const bool allowed = [app isEqualToString:@"com.apple.TextEdit"];
+    EXPECT_EQ(again.isEnabled, allowed);
+    EXPECT_EQ(proof.isEnabled, allowed);
+  }
+}
+
+TEST_F(MozcImkInputControllerTest, HybridOptionsSaveFreshSettings) {
   config::Config stored;
   stored.set_preedit_method(config::Config::ROMAN);
   stored.set_kotori_lm_enabled(true);

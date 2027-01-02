@@ -1,0 +1,261 @@
+diff --git a/src/mac/asteria_proofread.h b/src/mac/asteria_proofread.h
+index 63486a6..56a90a6 100644
+--- a/src/mac/asteria_proofread.h
++++ b/src/mac/asteria_proofread.h
+@@ -47,6 +47,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+ // カーソルのそばに、短い知らせを出す。
+ - (void)asteriaProofreadTell:(NSString *)message;
+ - (BOOL)hybridCanReadClient:(id)client;
++- (BOOL)handleEvent:(NSEvent *)event client:(id)sender;
++- (void)commitComposition:(id)sender;
++- (void)asteriaForgetComposition;
+ @end
+
+ @interface AsteriaProofread : NSObject
+@@ -68,7 +71,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+ @property(readonly) BOOL opened;
+
+ // 次の文を開くのを待っていれば、いま開く。キーをサーバーへ渡す前に呼ぶ。
+-- (void)beforeKey;
++// YES consumes the event until the first marked range is verified.
++- (BOOL)deferKeyIfNeeded:(NSEvent *)event;
++- (BOOL)deferFinishIfNeeded;
+ // サーバーの答えから、変換中にしていない前後の字を外す。校正の途中でなければ |output| をそのまま返す。
+ - (const mozc::commands::Output *)trim:(const mozc::commands::Output *)output
+                                   into:(mozc::commands::Output *)trimmed;
+diff --git a/src/mac/asteria_proofread.mm b/src/mac/asteria_proofread.mm
+index 0fe09e9..d98f434 100644
+--- a/src/mac/asteria_proofread.mm
++++ b/src/mac/asteria_proofread.mm
+@@ -155,6 +155,8 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+   NSUInteger aiAttempts_;
+   BOOL last_;  // 次の文は開かない
+   BOOL checks_;  // はじめに開いた文で、ほかの字が消えていないかを、これから確かめる
++  NSMutableArray<NSEvent *> *pendingKeys_;
++  BOOL finishWhenVerified_;
+   NSTimeInterval checkDelay_;  // 次に確かめるまでの時間
+ }
+
+@@ -178,6 +180,8 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+   initialLength_ = NSNotFound;
+   opened_ = NO;
+   checks_ = NO;
++  pendingKeys_ = nil;
++  finishWhenVerified_ = NO;
+   last_ = NO;
+   client_ = nil;
+   text_ = nil;
+@@ -327,6 +331,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+ - (BOOL)findMistakes:(size_t *)sentences {
+   for (NSUInteger at = 0; at < [text_ length];) {
+     const NSUInteger end = RequestEnd(text_, at);
++    if (end <= at) {
++      // A single composed character can exceed the per-request limit.
++      return NO;
++    }
+     SessionCommand command;
+     command.set_type(SessionCommand::ASTERIA_FIND_MISTAKES);
+     command.set_text(ToUtf8([text_ substringWithRange:NSMakeRange(at, end - at)]));
+@@ -389,18 +397,54 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+                 inModes:@[ NSRunLoopCommonModes ]];
+ }
+
+-- (void)beforeKey {
++// While the app is still applying the first marked text, even Escape
++// can commit a single word over the entire selection. Do not send the key
++// to Mozc (or the client) until we can verify the replacement. Synchronous
++// text views, including a sentence opened by this key, need no queue.
++- (BOOL)deferKeyIfNeeded:(NSEvent *)event {
+   if (pollingAI_) {
+     [self stop];
+-    return;
++    return NO;
++  }
++  if (!active_) return NO;
++  if (!opened_) [self openNext];
++  if (!checks_) return NO;
++  if (!pendingKeys_.count && !finishWhenVerified_) {
++    [self checkOthers];
++    if (!opened_) return YES;  // Restoration consumes the triggering key.
++    if (!checks_) return NO;
+   }
+-  if (!active_) {
++  if (!finishWhenVerified_ && event.type == NSEventTypeKeyDown) {
++    if (!pendingKeys_) pendingKeys_ = [NSMutableArray array];
++    if (pendingKeys_.count < 64) [pendingKeys_ addObject:event];
++  }
++  return YES;
++}
++
++// Clicking or switching fields invalidates any queued actions. Finish the
++// original composition only if the client has applied it in the right place.
++- (BOOL)deferFinishIfNeeded {
++  if (!checks_) return NO;
++  pendingKeys_ = nil;
++  [self checkOthers];
++  if (!opened_) return YES;
++  if (!checks_) return NO;
++  finishWhenVerified_ = YES;
++  return YES;
++}
++
++- (void)resumeAfterCheck {
++  if (!opened_ || ![host_ hybridCanReadClient:client_]) return;
++  if (finishWhenVerified_) {
++    [host_ commitComposition:client_];
+     return;
+   }
+-  if (!opened_) {
+-    [self openNext];
+-  } else if (checks_) {
+-    [self checkOthers];
++  NSArray<NSEvent *> *keys = pendingKeys_;
++  pendingKeys_ = nil;
++  for (NSEvent *event in keys) {
++    if (!active_ || (!opened_ && next_ >= sentences_.size()) ||
++        ![host_ hybridCanReadClient:client_]) break;
++    [host_ handleEvent:event client:client_];
+   }
+ }
+
+@@ -509,11 +553,15 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+ - (void)checkAgain {
+   [self checkOthers];
+   if (!checks_) {
++    [self resumeAfterCheck];
+     return;
+   }
+   checkDelay_ *= 2;
+   if (checkDelay_ > kMaxCheckDelay) {
+-    checks_ = NO;  // 変換中の字の場所を答えないアプリなど。確かめようがない。
++    // Unknown placement is not permission to commit a partial result.
++    [self stop];
++    [host_ asteriaForgetComposition];
++    [host_ asteriaProofreadTell:@"変換範囲を確認できないため、校正を中止しました"];
+     return;
+   }
+   [self scheduleCheck];
+@@ -522,11 +570,10 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+ // 場所の指定を無視するアプリでは、選んでいた文章の全部が、開いた言葉だけに置き換わる。そうなっていたら、元に戻して終わる。
+ // 書き換えるのが遅いアプリで、変換中の字がまだ届いていなければ、何も決めない(checks_ は YES のまま)。
+ - (void)checkOthers {
++  if (!checks_ || !opened_) return;
+   if (![host_ hybridCanReadClient:client_]) {
+-    checks_ = NO;
+-    return;
+-  }
+-  if (!checks_ || !opened_) {
++    [self stop];
++    [host_ asteriaForgetComposition];
+     return;
+   }
+   // 候補を選んだ後かもしれないので、いま変換中の字で比べる。
+@@ -536,7 +583,9 @@ AsteriaProofreadPlace AsteriaProofreadPlaceOf(NSString *bundleIdentifier,
+     return;
+   }
+   if (marked.location != selection_.location) {
+-    checks_ = NO;  // 頼んだ場所にある
++    if (marked.location == expected_.location && [Read(client_, marked) isEqualToString:shown]) {
++      checks_ = NO;
++    }
+     return;
+   }
+   NSString *wanted = [text_
+diff --git a/src/mac/asteria_proofread_test.mm b/src/mac/asteria_proofread_test.mm
+index e6fb774..3ba708e 100644
+--- a/src/mac/asteria_proofread_test.mm
++++ b/src/mac/asteria_proofread_test.mm
+@@ -857,6 +857,56 @@ TEST_F(AsteriaProofreadTest, DoesNotRestoreTheTextInASlowApp) {
+   }
+ }
+
++// Drive the first key before the client has had a chance to apply
++// setMarkedText. A return, an escape or a click must not finalize the
++// trimmed word over the entire original selection.
++TEST_F(AsteriaProofreadTest, EarlyKeysCannotCommitOverAnIgnoredRange) {
++  for (int action = 0; action < 4; ++action) {
++    SCOPED_TRACE(action);
++    client_.ignoresRange = YES;
++    client_.delay = 0.15;
++    client_.refusesOutside = YES;
++    renderer_commands_.clear();
++    Write(@"前。", @"明日は来れる。", @"");
++    if (action == 2) {
++      polls_before_ready_ = 0;
++      [controller_ hybridProofreadClicked:nil];
++    } else {
++      [controller_ reconversionClicked:nil];
++    }
++    switch (action) {
++      case 0: EXPECT_TRUE(Enter()); break;
++      case 1: EXPECT_TRUE(Escape()); break;
++      case 2: EXPECT_TRUE(Space()); EXPECT_TRUE(Enter()); break;
++      case 3: EXPECT_TRUE(Space()); [controller_ commitComposition:client_]; break;
++    }
++    EXPECT_EQ(Marked(), "");
++    for (int i = 0; i < 180 && (Notice() != "このアプリでは校正できないので、元に戻しました" ||
++                                !Marked().empty()); ++i) Wait(0.02);
++    EXPECT_EQ(Notice(), "このアプリでは校正できないので、元に戻しました");
++    EXPECT_EQ(Document(), "前。明日は来れる。");
++    EXPECT_EQ(Marked(), "");
++    client_.delay = 0;
++    client_.ignoresRange = NO;
++    ExpectTypingWorks();
++  }
++}
++
++TEST_F(AsteriaProofreadTest, SlowNativeClientAppliesQueuedKeysInOrder) {
++  Write(@"前。", @"明日は来れる。", @"後。");
++  client_.delay = 0.15;
++  [controller_ reconversionClicked:nil];
++  EXPECT_TRUE(Space());
++  EXPECT_TRUE(Enter());
++  EXPECT_EQ(Marked(), "");
++  for (int i = 0; i < 180 && (Document() != "前。明日は来られる。後。" ||
++                              !Marked().empty()); ++i) Wait(0.02);
++  EXPECT_EQ(Document(), "前。明日は来られる。後。");
++  EXPECT_EQ(Marked(), "");
++  client_.delay = 0;
++  ExpectTypingWorks();
++}
++
+ TEST_F(AsteriaProofreadTest, RestoresOnlyAfterDelayedMarkedRange) {
+   Write(@"前。", @"明日は来れる。汚名挽回だ。", @"後。");
+   client_.ignoresRange = YES;
+diff --git a/src/mac/mozc_imk_input_controller.mm b/src/mac/mozc_imk_input_controller.mm
+index 92af983..1eb4498 100644
+--- a/src/mac/mozc_imk_input_controller.mm
++++ b/src/mac/mozc_imk_input_controller.mm
+@@ -537,6 +537,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+
+ // Asteria: 入力欄が閉じる。点線の場所を聞き直す予約は controller を生かし続けるので、ここで止める。
+ - (void)inputControllerWillClose {
++  [asteriaProofread_ stop];
+   [self asteriaUpdateMarks:nullptr];
+   [super inputControllerWillClose];
+ }
+@@ -963,6 +964,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ // 離れる途中のアプリは、変換中の字がどこにあるかを答えないことや、確定した字を受け取らないことがある。そこで忘れると、アプリに
+ // 残った変換中の字が、次に打った字で消える。確かめられないときは、戻るまで開いたままにする。
+ - (void)asteriaEndProofread:(id)sender returned:(BOOL)returned {
++  if ([asteriaProofread_ deferFinishIfNeeded]) return;
+   if (asteriaProofread_.opened) {
+     const BOOL marked = [self asteriaIsComposedStringMarked:sender];
+     if (marked) {
+@@ -1239,6 +1241,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+
+ - (void)commitComposition:(id)sender {
++  if ([asteriaProofread_ deferFinishIfNeeded]) return;
+   [self asteriaFinishCommitBeforeLeaving:sender];
+   const BOOL asteriaProofreading = asteriaProofread_.opened;
+   [asteriaProofread_ stop];
+@@ -1640,7 +1643,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     return NO;
+   }
+
+-  [asteriaProofread_ beforeKey];
++  if ([asteriaProofread_ deferKeyIfNeeded:event]) return YES;
+   if (!asteriaProofread_.active) {
+     [self asteriaTurnOnForKey:keyEvent client:sender];
+   }

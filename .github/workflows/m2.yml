@@ -120,7 +120,9 @@ jobs:
           key: m2-models-v1-${{ hashFiles('Tools/assets.py') }}
           fail-on-cache-miss: true
       - name: Apply port and validate Cocoa menus
-        run: bash Hybrid/prepare.sh
+        run: |
+          bash Hybrid/prepare.sh
+          echo "PREVIEW_VERSION=$(cat Hybrid/VERSION)" >> "$GITHUB_ENV"
       - name: Test conversion, Mac input, proofreading and settings
         run: bash Hybrid/check.sh
       - uses: actions/cache@v5
@@ -136,8 +138,11 @@ jobs:
         run: bash Hybrid/verify.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: AsteriaMac-0.3.0-preview-arm64
-          path: dist/*
+          name: AsteriaMac-${{ env.PREVIEW_VERSION }}-preview-arm64
+          path: |
+            dist/AsteriaMac-${{ env.PREVIEW_VERSION }}-preview-arm64.pkg
+            dist/AsteriaMac-${{ env.PREVIEW_VERSION }}-preview-arm64.pkg.sha256
+            dist/Install.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

@@ -29,4 +29,4 @@ bash Hybrid/runtime.sh
 bash Hybrid/prepare.sh --after-runtime
 bash Hybrid/check.sh
 bash Hybrid/build.sh
-echo "完成しました。$PWD/dist/AsteriaMac-0.3.0-preview-arm64.pkg"
+echo "完成しました。$PWD/dist/AsteriaMac-$(cat Hybrid/VERSION)-preview-arm64.pkg"

@@ -40,6 +40,7 @@ done
 df -h .
 bazelisk build "${flags[@]}" package
 mkdir -p "$out"
-cp -L bazel-bin/mac/Asteria.pkg "$out/AsteriaMac-0.3.0-preview-arm64.pkg"
+pkg="AsteriaMac-$(cat "$base/Hybrid/VERSION")-preview-arm64.pkg"
+cp -L bazel-bin/mac/Asteria.pkg "$out/$pkg"
 cp "$base/Hybrid/Install.txt" "$out/"
-(cd "$out" && shasum -a 256 AsteriaMac-0.3.0-preview-arm64.pkg > AsteriaMac-0.3.0-preview-arm64.pkg.sha256)
+(cd "$out" && shasum -a 256 "$pkg" > "$pkg.sha256")
